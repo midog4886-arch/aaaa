@@ -288,12 +288,12 @@ const TodayAttendancePage = () => {
             <div className="text-[10px] text-blue-600/70 mt-0.5">{ar ? 'اضغط لعرض القائمة' : 'Click to view list'}</div>
           </CardContent></Card>
           <Card
-            {...cardButtonProps('absent', ar ? 'عرض قائمة الغائبين اليوم' : 'View absent list')}
+            {...cardButtonProps('absent', ar ? 'عرض من لم يسجل حضوره بعد' : 'View members not checked in yet')}
             className={`cursor-pointer transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${tab === 'absent' ? 'ring-2 ring-amber-500/60' : ''}`}
             data-testid="card-absent-today"
           ><CardContent className="p-4">
             <div className="flex items-center justify-between"><UserX className="w-6 h-6 text-amber-600" /><div className="text-3xl font-bold text-amber-600">{absentCount}</div></div>
-            <div className="text-sm text-muted-foreground mt-1">{ar ? 'غائب اليوم' : 'Absent'}</div>
+            <div className="text-sm text-muted-foreground mt-1">{ar ? 'لم يسجل حضوره بعد' : 'Not checked in yet'}</div>
             <div className="text-[10px] text-amber-600/70 mt-0.5">{ar ? 'اضغط لعرض القائمة' : 'Click to view list'}</div>
           </CardContent></Card>
           <Card
@@ -332,7 +332,7 @@ const TodayAttendancePage = () => {
           <TabsList>
             <TabsTrigger value="present"><CheckCheck className="w-4 h-4 ml-1" />{ar ? `الحاضرون (${presentList.length})` : `Present (${presentList.length})`}</TabsTrigger>
             <TabsTrigger value="expected"><Users className="w-4 h-4 ml-1" />{ar ? `المتوقعون (${expectedList.length})` : `Expected (${expectedList.length})`}</TabsTrigger>
-            <TabsTrigger value="absent"><UserX className="w-4 h-4 ml-1" />{ar ? `الغائبون (${absentList.length})` : `Absent (${absentList.length})`}</TabsTrigger>
+            <TabsTrigger value="absent"><UserX className="w-4 h-4 ml-1" />{ar ? `لم يسجلوا حضورهم (${absentList.length})` : `Not checked in (${absentList.length})`}</TabsTrigger>
           </TabsList>
 
           <TabsContent value="present">
@@ -509,7 +509,7 @@ const TodayAttendancePage = () => {
                 </thead>
                 <tbody>
                   {absentList.length === 0 && (
-                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">{ar ? 'لا يوجد غائبون 👍' : 'No absentees'}</td></tr>
+                    <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">{ar ? 'سجّل جميع المتوقعين حضورهم 👍' : 'All expected members checked in'}</td></tr>
                   )}
                   {absentList.map(r => (
                     <tr key={r.member_id} className="border-t hover:bg-muted/30">

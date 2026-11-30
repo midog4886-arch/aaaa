@@ -897,7 +897,7 @@ export const DashboardPage = () => {
                     </div>
                     <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-center">
                       <div className="text-2xl font-bold text-amber-600">{todayAttendance?.absent_count || 0}</div>
-                      <div className="text-xs text-muted-foreground">{language === 'ar' ? 'غائب' : 'Absent'}</div>
+                      <div className="text-xs text-muted-foreground">{language === 'ar' ? 'لم يسجل حضوره بعد' : 'Not checked in yet'}</div>
                     </div>
                   </div>
                   {todayAttendance?.present?.length > 0 ? (
