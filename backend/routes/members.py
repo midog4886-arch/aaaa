@@ -117,6 +117,10 @@ class MemberUpdate(BaseModel):
     preferred_language: Optional[str] = None
     is_vip: Optional[bool] = None
 
+
+class MemberNoteCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+
 class Member(BaseModel):
     id: str = ""
     member_code: Optional[str] = ""
@@ -134,6 +138,7 @@ class Member(BaseModel):
     nationality: Optional[str] = ""
     activities: List[MemberActivity] = []
     notes: Optional[str] = ""
+    notes_history: List[Dict[str, Any]] = []
     marked: bool = False
     status: str = "active"
     branch_id: Optional[str] = None
@@ -537,6 +542,78 @@ async def get_member(member_id: str, current_user: dict = Depends(get_current_us
             member["guardian_phone"] = _mask_phone(member.get("guardian_phone"))
     return member
 
+
+@router.post("/{member_id}/notes", response_model=Member)
+async def add_member_note(member_id: str, payload: MemberNoteCreate, current_user: dict = Depends(get_current_user)):
+    """Append a dated note without replacing earlier notes."""
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Note cannot be empty")
+    query = _scoped_member_query(member_id, current_user)
+    before = await db.members.find_one(query, {"_id": 0, "notes": 1, "notes_history": 1})
+    if not before:
+        raise HTTPException(status_code=404, detail="Member not found")
+    history = before.get("notes_history") or []
+    initial = []
+    if not history and (before.get("notes") or "").strip():
+        initial.append({
+            "id": str(uuid.uuid4()), "text": before["notes"].strip(),
+            "created_at": None, "created_by": None, "archived": False,
+        })
+    initial.append({
+        "id": str(uuid.uuid4()), "text": text,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": current_user.get("name") or current_user.get("username") or "",
+        "archived": False,
+    })
+    result = await db.members.find_one_and_update(
+        {**query, "notes": before.get("notes", ""), "notes_history": before.get("notes_history", {"$exists": False})},
+        {"$push": {"notes_history": {"$each": initial}}, "$set": {"notes": text}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=409, detail="Notes changed; refresh and try again")
+    result.pop("_id", None)
+    if not await _can_view_member_phones(current_user):
+        result["phone"] = _mask_phone(result.get("phone"))
+        if result.get("guardian_phone"):
+            result["guardian_phone"] = _mask_phone(result["guardian_phone"])
+    invalidate_dashboard_caches()
+    return result
+
+
+@router.patch("/{member_id}/notes/{note_id}/archive", response_model=Member)
+async def archive_member_note(member_id: str, note_id: str, current_user: dict = Depends(get_current_user)):
+    query = _scoped_member_query(member_id, current_user)
+    before = await db.members.find_one(query, {"_id": 0, "notes": 1, "notes_history": 1})
+    if not before:
+        raise HTTPException(status_code=404, detail="Member not found")
+    history = before.get("notes_history") or []
+    if not history and (before.get("notes") or "").strip():
+        history = [{"id": "legacy", "text": before["notes"].strip(), "created_at": None,
+                    "created_by": None, "archived": False}]
+    if not any(note.get("id") == note_id and not note.get("archived") for note in history):
+        raise HTTPException(status_code=404, detail="Active note not found")
+    for note in history:
+        if note.get("id") == note_id:
+            note["archived"] = True
+            note["archived_at"] = datetime.now(timezone.utc).isoformat()
+    latest = next((note.get("text", "") for note in reversed(history) if not note.get("archived")), "")
+    result = await db.members.find_one_and_update(
+        {**query, "notes": before.get("notes", ""), "notes_history": before.get("notes_history", {"$exists": False})},
+        {"$set": {"notes_history": history, "notes": latest}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=409, detail="Notes changed; refresh and try again")
+    result.pop("_id", None)
+    if not await _can_view_member_phones(current_user):
+        result["phone"] = _mask_phone(result.get("phone"))
+        if result.get("guardian_phone"):
+            result["guardian_phone"] = _mask_phone(result["guardian_phone"])
+    invalidate_dashboard_caches()
+    return result
+
 async def _create_member_core(member: MemberCreate, current_user: dict) -> Member:
     """Shared member-creation logic.
 
@@ -580,6 +657,13 @@ async def _create_member_core(member: MemberCreate, current_user: dict) -> Membe
         "branch_id": branch_id,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
+    if (payload.get("notes") or "").strip():
+        member_doc["notes_history"] = [{
+            "id": str(uuid.uuid4()), "text": payload["notes"].strip(),
+            "created_at": member_doc["created_at"],
+            "created_by": current_user.get("name") or current_user.get("username") or "",
+            "archived": False,
+        }]
     await db.members.insert_one(member_doc)
     invalidate_dashboard_caches()
     try:
@@ -649,9 +733,24 @@ async def update_member(member_id: str, member: MemberUpdate, current_user: dict
     update_query = _scoped_member_query(member_id, current_user)
     if before and "activities" in update_data:
         update_query["activities"] = before.get("activities") or []
+    update_ops = {"$set": update_data}
+    if before and "notes" in update_data and update_data["notes"] != (before.get("notes") or ""):
+        update_query["notes"] = before.get("notes", {"$exists": False})
+        update_query["notes_history"] = before.get("notes_history", {"$exists": False})
+        entries = []
+        if not before.get("notes_history") and (before.get("notes") or "").strip():
+            entries.append({"id": str(uuid.uuid4()), "text": before["notes"].strip(),
+                            "created_at": None, "created_by": None, "archived": False})
+        if (update_data["notes"] or "").strip():
+            entries.append({"id": str(uuid.uuid4()), "text": update_data["notes"].strip(),
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                            "created_by": current_user.get("name") or current_user.get("username") or "",
+                            "archived": False})
+        if entries:
+            update_ops["$push"] = {"notes_history": {"$each": entries}}
     result = await db.members.find_one_and_update(
         update_query,
-        {"$set": update_data},
+        update_ops,
         return_document=True
     )
     if not result:

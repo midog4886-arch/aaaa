@@ -890,16 +890,32 @@ export const MembersPage = () => {
   // Save notes directly from member view dialog
   const handleSaveNotes = async () => {
     if (!selectedMember) return;
+    if (!notesValue.trim()) return;
     setNotesSaving(true);
     try {
-      await membersAPI.update(selectedMember.id, { notes: notesValue });
-      const updated = await membersAPI.getById(selectedMember.id);
-      setSelectedMember(updated.data);
-      setMembers(prev => prev.map(m => m.id === selectedMember.id ? { ...m, ...updated.data } : m));
+      const { data: updated } = await membersAPI.addNote(selectedMember.id, notesValue.trim());
+      setSelectedMember(updated);
+      setMembers(prev => prev.map(m => m.id === selectedMember.id ? { ...m, ...updated } : m));
       setEditingNotes(false);
-      toast.success(language === 'ar' ? 'تم حفظ الملاحظات' : 'Notes saved');
+      setNotesValue('');
+      toast.success(language === 'ar' ? 'أضيفت الملاحظة إلى السجل' : 'Note added to history');
     } catch {
       toast.error(language === 'ar' ? 'فشل الحفظ' : 'Save failed');
+    } finally {
+      setNotesSaving(false);
+    }
+  };
+
+  const handleArchiveNote = async (noteId) => {
+    if (!selectedMember || notesSaving) return;
+    setNotesSaving(true);
+    try {
+      const { data: updated } = await membersAPI.archiveNote(selectedMember.id, noteId);
+      setSelectedMember(updated);
+      setMembers(prev => prev.map(m => m.id === selectedMember.id ? { ...m, ...updated } : m));
+      toast.success(language === 'ar' ? 'أُرشفت الملاحظة' : 'Note archived');
+    } catch {
+      toast.error(language === 'ar' ? 'تعذرت أرشفة الملاحظة' : 'Could not archive note');
     } finally {
       setNotesSaving(false);
     }
@@ -3509,10 +3525,10 @@ export const MembersPage = () => {
                             size="sm"
                             variant="ghost"
                             className="h-7 px-2 text-amber-700 hover:bg-amber-100"
-                            onClick={() => { setNotesValue(selectedMember.notes || ''); setEditingNotes(true); }}
+                            onClick={() => { setNotesValue(''); setEditingNotes(true); }}
                           >
                             <Edit className="w-3.5 h-3.5 me-1" />
-                            {language === 'ar' ? 'تعديل' : 'Edit'}
+                            {language === 'ar' ? 'إضافة ملاحظة' : 'Add note'}
                           </Button>
                         )}
                       </div>
@@ -3521,7 +3537,7 @@ export const MembersPage = () => {
                           <Textarea
                             value={notesValue}
                             onChange={e => setNotesValue(e.target.value)}
-                            placeholder={language === 'ar' ? 'اكتب ملاحظات للعضو...' : 'Write member notes...'}
+                            placeholder={language === 'ar' ? 'اكتب ملاحظة جديدة...' : 'Write a new note...'}
                             className="min-h-[80px] text-sm bg-white"
                             autoFocus
                           />
@@ -3529,16 +3545,32 @@ export const MembersPage = () => {
                             <Button size="sm" variant="outline" onClick={() => setEditingNotes(false)}>
                               {language === 'ar' ? 'إلغاء' : 'Cancel'}
                             </Button>
-                            <Button size="sm" onClick={handleSaveNotes} disabled={notesSaving} className="bg-amber-600 hover:bg-amber-700 text-white">
-                              {notesSaving ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (language === 'ar' ? 'حفظ' : 'Save')}
+                            <Button size="sm" onClick={handleSaveNotes} disabled={notesSaving || !notesValue.trim()} className="bg-amber-600 hover:bg-amber-700 text-white">
+                              {notesSaving ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (language === 'ar' ? 'إضافة للسجل' : 'Add to history')}
                             </Button>
                           </div>
                         </div>
-                      ) : (
-                        <p className="text-sm text-amber-900">
-                          {selectedMember.notes || <span className="text-amber-400 italic">{language === 'ar' ? 'لا توجد ملاحظات — اضغط تعديل لإضافة' : 'No notes — click Edit to add'}</span>}
-                        </p>
-                      )}
+                      ) : null}
+                      {(() => {
+                        const history = selectedMember.notes_history?.length
+                          ? selectedMember.notes_history
+                          : selectedMember.notes ? [{ id: 'legacy', text: selectedMember.notes, created_at: null, archived: false }] : [];
+                        const active = history.filter(note => !note.archived).slice().reverse();
+                        const archived = history.filter(note => note.archived).slice().reverse();
+                        const noteDate = value => value ? new Date(value).toLocaleString(language === 'ar' ? 'ar-SA' : 'en-US') : (language === 'ar' ? 'ملاحظة سابقة — تاريخها غير متاح' : 'Earlier note — date unavailable');
+                        return <div className="space-y-2 mt-3">
+                          {active.length ? active.map(note => <div key={note.id} className="rounded-md border border-amber-200 bg-white p-3">
+                            <p className="text-sm text-amber-900 whitespace-pre-wrap break-words">{note.text}</p>
+                            <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                              <span>{noteDate(note.created_at)}{note.created_by ? ` · ${note.created_by}` : ''}</span>
+                              <Button size="sm" variant="ghost" disabled={notesSaving} onClick={() => handleArchiveNote(note.id)}>{language === 'ar' ? 'أرشفة' : 'Archive'}</Button>
+                            </div>
+                          </div>) : <p className="text-sm text-amber-700">{language === 'ar' ? 'لا توجد ملاحظات نشطة' : 'No active notes'}</p>}
+                          {archived.length > 0 && <details className="text-sm text-amber-900"><summary className="cursor-pointer">{language === 'ar' ? `سجل الملاحظات المؤرشفة (${archived.length})` : `Archived notes (${archived.length})`}</summary>
+                            <div className="mt-2 space-y-2">{archived.map(note => <div key={note.id} className="rounded-md border bg-white/70 p-3"><p className="whitespace-pre-wrap break-words">{note.text}</p><p className="mt-1 text-xs text-muted-foreground">{noteDate(note.created_at)}{note.created_by ? ` · ${note.created_by}` : ''}{note.archived_at ? ` · ${language === 'ar' ? 'أُرشفت' : 'Archived'}: ${noteDate(note.archived_at)}` : ''}</p></div>)}</div>
+                          </details>}
+                        </div>;
+                      })()}
                     </div>
                   </>
                 )}
