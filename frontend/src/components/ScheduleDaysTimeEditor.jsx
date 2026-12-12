@@ -5,11 +5,18 @@ import { Input } from './ui/input';
 const DAY_ORDER = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const hourOf = (timeStr) => {
-  const m = (timeStr || '').match(/(\d+)/);
-  return m ? m[1] : '';
+  const m = (timeStr || '').match(/(\d{1,2})(?::\d{1,2})?/);
+  return m ? String(Number(m[1]) > 12 ? Number(m[1]) - 12 : Number(m[1]) || 12) : '';
 };
-
-const timeFromHour = (hour) => (hour ? `${hour}:00 م` : '');
+const periodOf = (timeStr) => {
+  const text = String(timeStr || '').trim().toLowerCase();
+  if (/(?:^|\s)(?:م|pm)$/.test(text)) return 'م';
+  if (/(?:^|\s)(?:ص|am)$/.test(text)) return 'ص';
+  const hour = Number((text.match(/\b(\d{1,2}):/) || [])[1]);
+  return hour > 12 ? 'م' : '';
+};
+const minuteOf = (timeStr) => (String(timeStr || '').match(/\d{1,2}:(\d{1,2})/) || [])[1] || '00';
+const timeFromParts = (hour, period, previous) => hour ? `${hour}:${minuteOf(previous)}${period ? ` ${period}` : ''}` : '';
 
 // Build the human-readable schedule string from selected days, a common time, and
 // an optional per-day time map (Arabic day name -> "5:00 م"). Keeps the legacy
@@ -73,12 +80,12 @@ export default function ScheduleDaysTimeEditor({ value, onChange, language = 'ar
   };
 
   const changeCommon = (hour) => {
-    emit(days, timeFromHour(hour), dayTimes);
+    emit(days, timeFromParts(hour, periodOf(commonTime), commonTime), dayTimes);
   };
 
-  const changePerDay = (day, hour) => {
+  const changePerDay = (day, hour, period = periodOf(dayTimes[day])) => {
     const next = { ...dayTimes };
-    if (hour) next[day] = timeFromHour(hour);
+    if (hour) next[day] = timeFromParts(hour, period, dayTimes[day]);
     else delete next[day];
     emit(days, commonTime, next);
   };
@@ -124,16 +131,20 @@ export default function ScheduleDaysTimeEditor({ value, onChange, language = 'ar
         <Label className="text-xs">
           {language === 'ar' ? 'الساعة (لكل الأيام)' : 'Time (all days)'}
         </Label>
-        <Input
-          type="number"
-                onWheel={(e) => e.currentTarget.blur()}
-          min="1"
-          max="12"
-          value={hourOf(commonTime)}
-          onChange={(e) => changeCommon(e.target.value)}
-          className="h-8 text-sm"
-          placeholder={language === 'ar' ? 'مثال: 4' : 'e.g. 4'}
-        />
+        <div className="flex gap-2">
+          <Input type="number" onWheel={(e) => e.currentTarget.blur()} min="1" max="12"
+            value={hourOf(commonTime)} onChange={(e) => changeCommon(e.target.value)}
+            className="h-8 text-sm" placeholder={language === 'ar' ? 'مثال: 4' : 'e.g. 4'} />
+          <select aria-label={language === 'ar' ? 'صباحًا أو مساءً' : 'AM or PM'}
+            value={periodOf(commonTime)}
+            onChange={(e) => emit(days, timeFromParts(hourOf(commonTime), e.target.value, commonTime), dayTimes)}
+            className="h-8 rounded border bg-white px-2 text-sm">
+            <option value="">{language === 'ar' ? 'حدد الفترة' : 'Select period'}</option>
+            <option value="ص">{language === 'ar' ? 'صباحًا' : 'AM'}</option>
+            <option value="م">{language === 'ar' ? 'مساءً' : 'PM'}</option>
+          </select>
+        </div>
+        {hourOf(commonTime) && !periodOf(commonTime) && <p className="text-xs text-amber-700">{language === 'ar' ? 'حدد صباحًا أو مساءً لضبط تذكير الحصة.' : 'Select AM or PM for class reminders.'}</p>}
       </div>
 
       {/* Per-day override toggle */}
@@ -165,6 +176,7 @@ export default function ScheduleDaysTimeEditor({ value, onChange, language = 'ar
                 className="h-8 text-sm flex-1"
                 placeholder={hourOf(commonTime) || (language === 'ar' ? 'الساعة' : 'Hour')}
               />
+              <select aria-label={`${day} ${language === 'ar' ? 'صباحًا أو مساءً' : 'AM or PM'}`} value={periodOf(dayTimes[day])} onChange={(e) => changePerDay(day, hourOf(dayTimes[day]), e.target.value)} className="h-8 rounded border bg-white px-2 text-sm"><option value="">{language === 'ar' ? 'حدد الفترة' : 'Select period'}</option><option value="ص">{language === 'ar' ? 'صباحًا' : 'AM'}</option><option value="م">{language === 'ar' ? 'مساءً' : 'PM'}</option></select>
             </div>
           ))}
           <p className="text-[11px] text-gray-400">

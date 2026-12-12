@@ -103,6 +103,25 @@ const activityMatchesGroup = (act, groupId, levelsList) => {
 // Time slots
 const TIME_SLOTS = ['الساعة 3', 'الساعة 4', 'الساعة 5', 'الساعة 6', 'الساعة 7', 'الساعة 8'];
 
+const slotNeedsPeriod = (value) => {
+  const text = String(value || '').trim();
+  const match = text.match(/(?:^|\D)(\d{1,2})(?::\d{1,2})?/);
+  return match && Number(match[1]) >= 1 && Number(match[1]) <= 12
+    && !/(?:^|\s)(?:ص|م|am|pm)$/i.test(text);
+};
+const slotPeriod = (value) => {
+  const text = String(value || '').trim();
+  const match = text.match(/(?:^|\s)(ص|م|am|pm)$/i);
+  if (match) return /^(ص|am)$/i.test(match[1]) ? 'ص' : 'م';
+  const hour = Number((text.match(/(?:^|\D)(\d{1,2})(?::\d{1,2})?/) || [])[1]);
+  return hour > 12 ? 'م' : '';
+};
+const setSlotPeriod = (value, period) => {
+  const base = String(value || '').trim().replace(/\s+(?:ص|م|am|pm)$/i, '');
+  const twelveHour = base.replace(/(^|\D)(1[3-9]|2[0-3])(?=:|\D|$)/, (_match, prefix, hour) => `${prefix}${Number(hour) - 12}`);
+  return `${twelveHour}${period ? ` ${period}` : ''}`;
+};
+
 export const LevelsPage = () => {
   const { t, language } = useLanguage();
   const { user, selectedBranchId, switchBranch, isMultiBranch } = useAuth();
@@ -1139,6 +1158,10 @@ export const LevelsPage = () => {
       toast.error(t('أدخل اسم الوقت', 'Enter time name'));
       return;
     }
+    if (slotNeedsPeriod(editingTimeSlot.newName)) {
+      toast.error(t('حدد هل الموعد صباحًا أم مساءً', 'Choose AM or PM for this time'));
+      return;
+    }
     
     setSaving(true);
     try {
@@ -1163,7 +1186,8 @@ export const LevelsPage = () => {
         }
         await levelsAPI.update(level.id, {
           ...level,
-          activity_name: newActivityName
+          activity_name: newActivityName,
+          time_slot: editingTimeSlot.newName.trim()
         });
       }
       
@@ -1262,6 +1286,10 @@ export const LevelsPage = () => {
       toast.error(t('أدخل اسم الساعة', 'Enter time slot name'));
       return;
     }
+    if (slotNeedsPeriod(newTimeSlotName)) {
+      toast.error(t('حدد هل الموعد صباحًا أم مساءً', 'Choose AM or PM for this time'));
+      return;
+    }
     const isCustom = dialogActivityId === '__custom__';
     if (isCustom && !customActivityName.trim()) {
       toast.error(t('أدخل اسم النشاط المخصص', 'Enter the custom activity name'));
@@ -1320,6 +1348,7 @@ export const LevelsPage = () => {
       const newLevel = {
         level_number: 1,
         activity_name: activityName,
+        time_slot: slot,
         branch_id: selectedBranchId,
         capacity,
         members: []
@@ -3296,6 +3325,7 @@ ${slotTables}
                               </div>
                               <div>
                                 <h3 className="font-bold text-xl">{timeSlot}</h3>
+                                {slotNeedsPeriod(timeSlot) && <p className="text-xs text-white/90">{t('صباحًا أم مساءً؟ حدده من تعديل', 'AM or PM? Set it in Edit')}</p>}
                                 <p className="text-sm opacity-90">{slotLevels.length} {t('مستويات', 'levels')}</p>
                               </div>
                             </div>
@@ -4584,6 +4614,7 @@ ${slotTables}
                   placeholder={t('أدخل الاسم الجديد', 'Enter new name')}
                   className="mt-1"
                 />
+                <select aria-label={t('فترة الموعد', 'Time period')} value={slotPeriod(editingTimeSlot.newName)} onChange={(e) => setEditingTimeSlot(prev => ({ ...prev, newName: setSlotPeriod(prev.newName, e.target.value) }))} className="mt-2 h-9 w-full rounded border bg-white px-2 text-sm"><option value="">{t('حدد صباحًا أو مساءً', 'Select AM or PM')}</option><option value="ص">{t('صباحًا', 'AM')}</option><option value="م">{t('مساءً', 'PM')}</option></select>
               </div>
             </div>
             <DialogFooter>
@@ -4727,6 +4758,7 @@ ${slotTables}
                   dir="rtl"
                   autoFocus
                 />
+                <select aria-label={t('فترة الموعد', 'Time period')} value={slotPeriod(newTimeSlotName)} onChange={(e) => setNewTimeSlotName(prev => setSlotPeriod(prev, e.target.value))} className="mt-2 h-9 w-full rounded border bg-white px-2 text-sm"><option value="">{t('حدد صباحًا أو مساءً', 'Select AM or PM')}</option><option value="ص">{t('صباحًا', 'AM')}</option><option value="م">{t('مساءً', 'PM')}</option></select>
                 <p className="text-xs text-gray-400 mt-2">
                   {t('سيتم إنشاء المستوى 1 تلقائياً مع هذا النشاط', 'Level 1 will be created automatically')}
                 </p>

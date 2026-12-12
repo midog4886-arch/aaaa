@@ -1309,6 +1309,10 @@ def _parse_class_time(raw: str, on_date: date) -> Optional[datetime]:
     suffix = (match.group(3) or "").lower()
     if minute > 59 or hour > 23:
         return None
+    # A bare 1:00–12:00 has no reliable AM/PM meaning. Never send a
+    # two-hour reminder based on a guessed half of the day.
+    if not suffix and 1 <= hour <= 12:
+        return None
     if suffix in ("م", "pm") and hour < 12:
         hour += 12
     elif suffix in ("ص", "am") and hour == 12:
@@ -1320,7 +1324,8 @@ def _parse_class_time(raw: str, on_date: date) -> Optional[datetime]:
     )
 
 
-def _class_occurrence_for_date(activity: dict, on_date: date) -> Optional[datetime]:
+def _class_occurrence_for_date(activity: dict, on_date: date, level: Optional[dict] = None,
+                               branch_id: Optional[str] = None) -> Optional[datetime]:
     names = _WEEKDAY_NAMES[on_date.weekday()]
     days = [str(day or "").strip().lower() for day in (activity.get("training_days") or [])]
     schedule = str(activity.get("schedule") or "")
@@ -1337,6 +1342,14 @@ def _class_occurrence_for_date(activity: dict, on_date: date) -> Optional[dateti
         if raw_time:
             break
     raw_time = raw_time or activity.get("training_time") or schedule
+    # A linked group's explicitly marked time is the authoritative slot for
+    # reminders. It also fixes legacy subscriptions saved with a guessed PM.
+    if level and branch_id and level.get("branch_id") == branch_id:
+        level_days = level.get("days") or []
+        if not level_days or any(name.lower() in [str(day).lower() for day in level_days] for name in names):
+            level_time = _parse_class_time(level.get("time_slot"), on_date)
+            if level_time:
+                return level_time
     return _parse_class_time(raw_time, on_date)
 
 
@@ -1620,6 +1633,11 @@ async def preview_class_reminder_suppression(
          "activities": {"$exists": True, "$ne": []}},
         {"_id": 0, "id": 1, "name": 1, "name_ar": 1, "activities": 1},
     ).to_list(length=None)
+    level_rows = await _db["levels"].find(
+        {"branch_id": data.branch_id},
+        {"_id": 0, "id": 1, "branch_id": 1, "time_slot": 1, "days": 1},
+    ).to_list(length=None)
+    levels_by_id = {level["id"]: level for level in level_rows if level.get("id")}
     frozen_ids = await _frozen_members_on_date(day)
     from utils.reminder_refunds import refunded_source_ids
     refunded_ids = await refunded_source_ids(_db, members)
@@ -1632,7 +1650,9 @@ async def preview_class_reminder_suppression(
                 continue
             if activity.get("source_id") in refunded_ids or not _activity_is_current(activity, day):
                 continue
-            occurrence = _class_occurrence_for_date(activity, day)
+            occurrence = _class_occurrence_for_date(
+                activity, day, levels_by_id.get(activity.get("level_id")), data.branch_id,
+            )
             if occurrence and occurrence.time() == parsed_time.time():
                 affected.append({"id": member.get("id"),
                                  "name": member.get("name_ar") or member.get("name") or "",
@@ -1708,6 +1728,10 @@ async def process_class_reminders(now: Optional[datetime] = None) -> int:
         {"phone": {"$nin": [None, ""]}, "activities": {"$exists": True, "$ne": []}},
         {"_id": 0, "id": 1, "name": 1, "name_ar": 1, "phone": 1, "branch_id": 1, "activities": 1},
     ).to_list(length=None)
+    level_rows = await _db["levels"].find(
+        {}, {"_id": 0, "id": 1, "branch_id": 1, "time_slot": 1, "days": 1},
+    ).to_list(length=None)
+    levels_by_id = {level["id"]: level for level in level_rows if level.get("id")}
     from utils.reminder_refunds import refunded_source_ids
     refunded_ids = await refunded_source_ids(_db, members)
     log = _db["whatsapp_class_reminder_log"]
@@ -1728,7 +1752,9 @@ async def process_class_reminders(now: Optional[datetime] = None) -> int:
                 continue
             if not _activity_is_current(activity, target_date):
                 continue
-            class_time = _class_occurrence_for_date(activity, target_date)
+            class_time = _class_occurrence_for_date(
+                activity, target_date, levels_by_id.get(activity.get("level_id")), branch_id,
+            )
             if not class_time or _class_reminder_closed(
                 closures, branch_id, activity.get("activity_id"), class_time
             ) or _class_reminder_suppressed(

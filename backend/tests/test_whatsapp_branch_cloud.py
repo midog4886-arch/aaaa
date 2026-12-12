@@ -1738,6 +1738,23 @@ def test_class_occurrence_prefers_the_time_for_that_weekday():
     assert occurrence.minute == 30
 
 
+def test_class_reminder_does_not_guess_ambiguous_am_pm():
+    day = date(2026, 9, 7)
+    assert whatsapp_mod._parse_class_time("الساعة 4", day) is None
+    assert whatsapp_mod._parse_class_time("4:00", day) is None
+    assert whatsapp_mod._parse_class_time("4:00 ص", day).hour == 4
+    assert whatsapp_mod._parse_class_time("4:00 م", day).hour == 16
+    assert whatsapp_mod._parse_class_time("16:00", day).hour == 16
+
+
+def test_class_occurrence_uses_explicit_linked_group_period():
+    day = date(2026, 9, 7)
+    activity = {"training_days": ["monday"], "training_time": "4:00 م"}
+    level = {"branch_id": "branch-a", "days": ["monday"], "time_slot": "4:00 ص"}
+    assert whatsapp_mod._class_occurrence_for_date(activity, day, level, "branch-a").hour == 4
+    assert whatsapp_mod._class_occurrence_for_date(activity, day, level, "branch-b").hour == 16
+
+
 def test_class_reminder_uses_branch_specific_template(monkeypatch):
     db = _DB()
     db["whatsapp_branch_configs"].rows.append({

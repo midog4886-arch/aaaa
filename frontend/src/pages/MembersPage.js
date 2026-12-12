@@ -475,6 +475,22 @@ export const MembersPage = () => {
   };
 
   const hourFromTime = (timeStr) => ((timeStr || '').match(/\d+/) || [])[0] || '';
+  const periodFromTime = (timeStr) => {
+    const text = String(timeStr || '').trim().toLowerCase();
+    const suffix = text.match(/(?:^|\s)(ص|م|am|pm)$/i)?.[1];
+    if (suffix) return /^(ص|am)$/i.test(suffix) ? 'am' : 'pm';
+    const hour = Number(hourFromTime(text));
+    return hour > 12 ? 'pm' : '';
+  };
+  const sameScheduledTime = (slot, scheduled) => {
+    const requestedHour = Number(hourFromTime(scheduled));
+    if (!requestedHour) return true;
+    const slotHour = Number(hourFromTime(slot));
+    if (slotHour % 12 !== requestedHour % 12) return false;
+    const slotPeriod = periodFromTime(slot);
+    const requestedPeriod = periodFromTime(scheduled);
+    return !slotPeriod || !requestedPeriod || slotPeriod === requestedPeriod;
+  };
 
   // Grouped levels for the add/edit activity pickers, filtered like the
   // invoice picker: branch scoping + the chosen training days.
@@ -3078,7 +3094,7 @@ export const MembersPage = () => {
                               
                               {memberLevelSelectorState.step === 'time' && (
                                 <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
-                                  {Object.entries(addPickerGrouped[memberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => { const h = hourFromTime(activityForm.training_time); if (!h) return true; return hourFromTime(ts) === h; }).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
+                                  {Object.entries(addPickerGrouped[memberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => sameScheduledTime(ts, activityForm.training_time)).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
                                     const totalMembers = timeLevels.reduce((sum, l) => sum + countLevelMembersForForm(l, activityForm.training_days || [], activityForm.start_date || ''), 0);
                                     const totalCapacity = timeLevels.reduce((sum, l) => sum + (l.capacity || 10), 0);
                                     return (
@@ -3869,7 +3885,7 @@ export const MembersPage = () => {
                                         )}
                                         {editMemberLevelSelectorState.step === 'time' && (
                                           <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
-                                            {Object.entries(editPickerGrouped[editMemberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => { const h = hourFromTime(editActivityForm.training_time); if (!h) return true; return hourFromTime(ts) === h; }).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
+                                            {Object.entries(editPickerGrouped[editMemberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => sameScheduledTime(ts, editActivityForm.training_time)).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
                                               const totalMembers = timeLevels.reduce((sum, l) => sum + countLevelMembersForForm(l, editActivityForm.training_days || [], editActivityForm.start_date || ''), 0);
                                               const totalCapacity = timeLevels.reduce((sum, l) => sum + (l.capacity || 10), 0);
                                               return (
@@ -5311,7 +5327,7 @@ export const MembersPage = () => {
                       )}
                       {renewalLevelSelectorState.step === 'time' && (
                         <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
-                          {Object.entries(renewalPickerGrouped[renewalLevelSelectorState.selectedActivity] || {}).filter(([ts]) => { const h = hourFromTime(renewalForm.training_time); if (!h) return true; return hourFromTime(ts) === h; }).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
+                          {Object.entries(renewalPickerGrouped[renewalLevelSelectorState.selectedActivity] || {}).filter(([ts]) => sameScheduledTime(ts, renewalForm.training_time)).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
                             const totalMembers = timeLevels.reduce((sum, l) => sum + countLevelMembersForForm(l, renewalForm.training_days || [], renewalForm.start_date || ''), 0);
                             const totalCapacity = timeLevels.reduce((sum, l) => sum + (l.capacity || 10), 0);
                             return (
@@ -5653,7 +5669,7 @@ export const MembersPage = () => {
 
                     {memberLevelSelectorState.step === 'time' && (
                       <div className="p-2 space-y-1 max-h-48 overflow-y-auto">
-                        {Object.entries(addPickerGrouped[memberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => { const h = hourFromTime(activityForm.training_time); if (!h) return true; return hourFromTime(ts) === h; }).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
+                        {Object.entries(addPickerGrouped[memberLevelSelectorState.selectedActivity] || {}).filter(([ts]) => sameScheduledTime(ts, activityForm.training_time)).sort(([a], [b]) => (parseInt(hourFromTime(a)) || 0) - (parseInt(hourFromTime(b)) || 0)).map(([timeSlot, timeLevels]) => {
                           const totalMembers = timeLevels.reduce((sum, l) => sum + countLevelMembersForForm(l, activityForm.training_days || [], activityForm.start_date || ''), 0);
                           const totalCapacity = timeLevels.reduce((sum, l) => sum + (l.capacity || 10), 0);
                           return (
