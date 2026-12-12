@@ -116,6 +116,20 @@ const slotPeriod = (value) => {
   const hour = Number((text.match(/(?:^|\D)(\d{1,2})(?::\d{1,2})?/) || [])[1]);
   return hour > 12 ? 'م' : '';
 };
+const slotSortMinutes = (value) => {
+  const text = String(value || '').trim();
+  const match = text.match(/(?:^|\D)(\d{1,2})(?::(\d{2}))?/);
+  if (!match) return Infinity;
+  const hour = Number(match[1]);
+  const minute = Number(match[2] || 0);
+  if (hour > 23 || minute > 59) return Infinity;
+  const period = slotPeriod(text);
+  if (period === 'ص') return (hour % 12) * 60 + minute;
+  if (period === 'م') return (hour % 12 + 12) * 60 + minute;
+  return hour > 12 ? hour * 60 + minute : Infinity;
+};
+const compareTimeSlots = (a, b) =>
+  slotSortMinutes(a) - slotSortMinutes(b) || a.localeCompare(b, 'ar', { numeric: true });
 const setSlotPeriod = (value, period) => {
   const base = String(value || '').trim().replace(/\s+(?:ص|م|am|pm)$/i, '');
   const twelveHour = base.replace(/(^|\D)(1[3-9]|2[0-3])(?=:|\D|$)/, (_match, prefix, hour) => `${prefix}${Number(hour) - 12}`);
@@ -1126,14 +1140,7 @@ export const LevelsPage = () => {
     const slots = Object.keys(activityLevels).filter(slot =>
       activityLevels[slot].some(l => levelMatchesDay(l, selectedDay))
     );
-    // Sort by the hour number embedded in the slot name (e.g. "الساعة 4" → 4).
-    // Slots without a number fall back to alphabetical order at the end.
-    return slots.sort((a, b) => {
-      const na = parseInt((a.match(/\d+/) || [Infinity])[0], 10);
-      const nb = parseInt((b.match(/\d+/) || [Infinity])[0], 10);
-      if (na !== nb) return na - nb;
-      return a.localeCompare(b, 'ar');
-    });
+    return slots.sort(compareTimeSlots);
   };
 
   // Get levels for selected time slot. Filtered by `selectedDay` when set.
@@ -1379,12 +1386,7 @@ export const LevelsPage = () => {
     const daysLabel = selectedDayInfos.map(d => d.name_ar).join(' / ');
     const activityInfo = getMainActivityInfo(printActivity);
     const activityLevels = groupedLevels[printActivity] || {};
-    const timeSlots = Object.keys(activityLevels)
-      .sort((a, b) => {
-        const numA = parseInt(a.replace(/[^0-9]/g, ''), 10) || 0;
-        const numB = parseInt(b.replace(/[^0-9]/g, ''), 10) || 0;
-        return numA - numB;
-      });
+    const timeSlots = Object.keys(activityLevels).sort(compareTimeSlots);
     // Build a column per distinct level (id). Multiple levels can share the
     // same level_number (e.g. two captains/sub-levels), so grouping by number
     // alone would hide some columns. We key by level.id and order by
