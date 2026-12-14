@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Layout } from '../components/Layout';
@@ -42,6 +42,7 @@ const hourLabel = (h, ar = true) => {
   const suffix = hour < 12 ? (ar ? 'ص' : 'AM') : (ar ? 'م' : 'PM');
   return `${h12}:${String(minute).padStart(2, '0')} ${suffix}`;
 };
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
 const localDateStr = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const todayStr = () => localDateStr();
@@ -75,6 +76,9 @@ export default function RentalsPage() {
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
   const [boardLane, setBoardLane] = useState('all');
+  const boardDrag = useRef(null);
+  const boardWasDragged = useRef(false);
+  const [boardDragging, setBoardDragging] = useState(false);
   const [slotLanes, setSlotLanes] = useState([1]);
   const [laneSlots, setLaneSlots] = useState([]);
   const [showSlotEditor, setShowSlotEditor] = useState(false);
@@ -89,6 +93,19 @@ export default function RentalsPage() {
   const configuredHours = (lane, weekday) => laneSlots.find(slot => slot.lane_number === lane && slot.weekday === weekday)?.hours;
   const displayHours = (lane, weekday) => configuredHours(lane, weekday) || DEFAULT_SLOT_HOURS;
   const boardHours = [...new Set([...visibleLanes.flatMap(lane => displayHours(lane, boardWeekday)), ...dayBookings.map(b => Number(b.start_hour))])].filter(Number.isInteger).sort((a, b) => a - b);
+  const printLaneBoard = () => {
+    const printWindow = window.open('', '_blank', 'width=1100,height=800');
+    if (!printWindow) return toast.error(t('اسمح بفتح نافذة الطباعة', 'Allow the print window to open'));
+    const branch = branches.find(item => item.id === boardBranchId);
+    const branchName = ar ? (branch?.name_ar || branch?.name || '') : (branch?.name || branch?.name_ar || '');
+    const cells = boardHours.map(hour => `<tr><th>${escapeHtml(hourLabel(hour, ar))}</th>${visibleLanes.map(lane => {
+      const rows = dayBookings.filter(b => Number(b.start_hour) === hour && bookingUsesLane(b, lane));
+      const content = rows.length ? rows.map(b => `<div class="booking"><strong>${escapeHtml(b.coach_name || t('مدرب غير محدد', 'Unnamed coach'))}</strong><br>${escapeHtml(hourLabel(Number(b.start_hour), ar))} – ${escapeHtml(hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar))}<br>${escapeHtml(b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length'))}${b.persons_count ? ` · ${escapeHtml(b.persons_count)} ${escapeHtml(t('أطفال', 'children'))}` : ''}</div>`).join('') : (displayHours(lane, boardWeekday).includes(hour) ? '' : '—');
+      return `<td>${content}</td>`;
+    }).join('')}</tr>`).join('');
+    printWindow.document.write(`<!DOCTYPE html><html dir="${ar ? 'rtl' : 'ltr'}" lang="${ar ? 'ar' : 'en'}"><head><meta charset="utf-8"><title>${escapeHtml(t('جدول الحارات', 'Lane timetable'))} ${escapeHtml(boardDate)}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Arial,sans-serif;color:#14213d}h1{font-size:20px;margin:0 0 8px}.meta{font-size:13px;margin-bottom:14px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #aab7ca;padding:6px;vertical-align:top;font-size:12px}thead th{background:#eaf2ff}tbody th{width:75px;white-space:nowrap;background:#f4f7fb}.booking{background:#eaf2ff;border:1px solid #b8d4fa;border-radius:4px;padding:5px;margin-bottom:4px;line-height:1.5;break-inside:avoid}tr{break-inside:avoid}</style></head><body><h1>${escapeHtml(t('جدول الحارات اليومي', 'Daily lane timetable'))}</h1><div class="meta">${escapeHtml(branchName)} · ${escapeHtml(ar ? WEEKDAY_AR[boardWeekday] : boardWeekday)} · ${escapeHtml(boardDate)}</div><table><thead><tr><th>${escapeHtml(t('الوقت', 'Time'))}</th>${visibleLanes.map(lane => `<th>${escapeHtml(t(`حارة ${lane}`, `Lane ${lane}`))}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table><script>window.onload=function(){window.print();}</script></body></html>`);
+    printWindow.document.close();
+  };
   const [coaches, setCoaches] = useState([]);
   const [detailCoach, setDetailCoach] = useState(null);
   const [coachBookings, setCoachBookings] = useState([]);
@@ -641,6 +658,7 @@ export default function RentalsPage() {
                   <p className="text-xs text-muted-foreground">{t('كل عمود حارة، وكل حجز يظهر في ساعته مع اسم المدرب. حجز العرض يظهر في الحارات التي يشغلها.', 'Each column is a lane and every booking appears at its scheduled time with the coach name. Width bookings appear in all occupied lanes.')}</p>
                 </div>
                 <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" onClick={printLaneBoard} disabled={!boardBranchId}><Printer className="w-4 h-4 ml-1" />{t('طباعة الجدول', 'Print timetable')}</Button>
                   {!activeBranchId && <Select value={boardBranchChoice} onValueChange={setBoardBranchChoice}>
                     <SelectTrigger className="w-44"><SelectValue placeholder={t('اختر الفرع', 'Select branch')} /></SelectTrigger>
                     <SelectContent>{branches.map(b => <SelectItem key={b.id} value={b.id}>{ar ? (b.name_ar || b.name) : (b.name || b.name_ar)}</SelectItem>)}</SelectContent>
@@ -682,29 +700,35 @@ export default function RentalsPage() {
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
                 <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
-              <div className="overflow-x-auto">
-                <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1100px]' : 'min-w-[420px]'}`}>
-                  <div className="grid gap-1 mb-1" style={{ gridTemplateColumns: `90px repeat(${visibleLanes.length}, minmax(190px, 1fr))` }}>
-                    <div className="rounded bg-muted/50 p-2 text-center font-semibold">{t('الوقت', 'Time')}</div>
-                    {visibleLanes.map(lane => <div key={lane} className="rounded bg-blue-50 p-2 text-center font-bold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>)}
+              <div className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+                onPointerDown={e => { if (e.pointerType !== 'mouse' || e.button !== 0) return; boardDrag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }; boardWasDragged.current = false; }}
+                onPointerMove={e => { if (!boardDrag.current) return; const dx = e.clientX - boardDrag.current.x; const dy = e.clientY - boardDrag.current.y; if (!boardWasDragged.current && Math.hypot(dx, dy) < 5) return; if (!boardWasDragged.current) { boardWasDragged.current = true; e.currentTarget.setPointerCapture(e.pointerId); setBoardDragging(true); } e.currentTarget.scrollLeft = boardDrag.current.left - dx; e.currentTarget.scrollTop = boardDrag.current.top - dy; e.preventDefault(); }}
+                onPointerUp={() => { boardDrag.current = null; setBoardDragging(false); window.setTimeout(() => { boardWasDragged.current = false; }, 0); }}
+                onPointerCancel={() => { boardDrag.current = null; boardWasDragged.current = false; setBoardDragging(false); }}
+                onDragStart={e => e.preventDefault()}
+                onClickCapture={e => { if (boardWasDragged.current) { e.preventDefault(); e.stopPropagation(); boardWasDragged.current = false; } }}>
+                <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1000px]' : 'min-w-[360px]'}`}>
+                  <div className="sticky top-0 z-10 grid gap-1 mb-1 bg-white" style={{ gridTemplateColumns: `78px repeat(${visibleLanes.length}, minmax(170px, 1fr))` }}>
+                    <div className="rounded bg-muted/50 p-1.5 text-center font-semibold">{t('الوقت', 'Time')}</div>
+                    {visibleLanes.map(lane => <div key={lane} className="rounded bg-blue-50 p-1.5 text-center font-bold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>)}
                   </div>
-                  <div className="max-h-[650px] overflow-y-auto">
-                    {boardHours.map(hour => <div key={hour} className="grid gap-1 mb-1" style={{ gridTemplateColumns: `90px repeat(${visibleLanes.length}, minmax(190px, 1fr))` }}>
-                      <div className="rounded bg-muted/30 p-2 text-center font-semibold" dir="ltr">{hourLabel(hour, ar)}</div>
+                  <div>
+                    {boardHours.map(hour => <div key={hour} className="grid gap-1 mb-1" style={{ gridTemplateColumns: `78px repeat(${visibleLanes.length}, minmax(170px, 1fr))` }}>
+                      <div className="rounded bg-muted/30 p-1.5 text-center font-semibold" dir="ltr">{hourLabel(hour, ar)}</div>
                       {visibleLanes.map(lane => {
                         const rows = dayBookings.filter(b => Number(b.start_hour) === hour && bookingUsesLane(b, lane));
                         const scheduled = displayHours(lane, boardWeekday).includes(hour);
-                        return <div key={lane} className={`min-h-20 rounded border p-1.5 ${scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}>
-                          {rows.map(b => <div key={b.id} className={`rounded border p-2.5 leading-relaxed ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={b.notes || ''}>
-                            <div className="text-base font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
+                        return <div key={lane} className={`min-h-16 rounded border p-1 ${scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}>
+                          {rows.map(b => <div key={b.id} className={`rounded border p-2 leading-snug ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={b.notes || ''}>
+                            <div className="text-sm font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
                             <div className="font-semibold">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
                             <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
                             <div className="mt-1 flex flex-wrap gap-1">
-                              <button type="button" className="rounded border border-current/20 px-2 py-1 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
-                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-2 py-1 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
+                              <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
+                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
                             </div>
                           </div>)}
-                          {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-12 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, lane_numbers: [lane], branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
+                          {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-10 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, lane_numbers: [lane], branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
                           {!scheduled && !rows.length && <span className="block p-2 text-center">—</span>}
                         </div>;
                       })}
