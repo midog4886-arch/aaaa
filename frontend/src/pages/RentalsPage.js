@@ -671,6 +671,10 @@ export default function RentalsPage() {
                             <div className="font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
                             <div className="font-medium">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
                             <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
+                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
+                            </div>
                           </div>)}
                           {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-12 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
                           {!scheduled && !rows.length && <span className="block p-2 text-center">—</span>}
