@@ -76,9 +76,33 @@ export default function RentalsPage() {
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
   const [boardLane, setBoardLane] = useState('all');
+  const boardScrollRef = useRef(null);
   const boardDrag = useRef(null);
   const boardWasDragged = useRef(false);
   const [boardDragging, setBoardDragging] = useState(false);
+  useEffect(() => {
+    const stopDrag = () => {
+      boardDrag.current = null;
+      setBoardDragging(false);
+      window.setTimeout(() => { boardWasDragged.current = false; }, 0);
+    };
+    const moveBoard = event => {
+      const start = boardDrag.current;
+      const scroller = boardScrollRef.current;
+      if (!start || !scroller) return;
+      if (!(event.buttons & 1)) { stopDrag(); return; }
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (!boardWasDragged.current && Math.hypot(dx, dy) < 5) return;
+      if (!boardWasDragged.current) { boardWasDragged.current = true; setBoardDragging(true); }
+      scroller.scrollLeft = start.left - dx;
+      scroller.scrollTop = start.top - dy;
+      event.preventDefault();
+    };
+    window.addEventListener('mousemove', moveBoard);
+    window.addEventListener('mouseup', stopDrag);
+    return () => { window.removeEventListener('mousemove', moveBoard); window.removeEventListener('mouseup', stopDrag); };
+  }, []);
   const [slotLanes, setSlotLanes] = useState([1]);
   const [laneSlots, setLaneSlots] = useState([]);
   const [showSlotEditor, setShowSlotEditor] = useState(false);
@@ -700,11 +724,8 @@ export default function RentalsPage() {
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
                 <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
-              <div className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
-                onPointerDown={e => { if (e.pointerType !== 'mouse' || e.button !== 0) return; boardDrag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }; boardWasDragged.current = false; }}
-                onPointerMove={e => { if (!boardDrag.current) return; const dx = e.clientX - boardDrag.current.x; const dy = e.clientY - boardDrag.current.y; if (!boardWasDragged.current && Math.hypot(dx, dy) < 5) return; if (!boardWasDragged.current) { boardWasDragged.current = true; e.currentTarget.setPointerCapture(e.pointerId); setBoardDragging(true); } e.currentTarget.scrollLeft = boardDrag.current.left - dx; e.currentTarget.scrollTop = boardDrag.current.top - dy; e.preventDefault(); }}
-                onPointerUp={() => { boardDrag.current = null; setBoardDragging(false); window.setTimeout(() => { boardWasDragged.current = false; }, 0); }}
-                onPointerCancel={() => { boardDrag.current = null; boardWasDragged.current = false; setBoardDragging(false); }}
+              <div ref={boardScrollRef} className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+                onMouseDown={e => { if (e.button !== 0) return; boardDrag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }; boardWasDragged.current = false; e.preventDefault(); }}
                 onDragStart={e => e.preventDefault()}
                 onClickCapture={e => { if (boardWasDragged.current) { e.preventDefault(); e.stopPropagation(); boardWasDragged.current = false; } }}>
                 <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1000px]' : 'min-w-[360px]'}`}>
