@@ -1,10 +1,12 @@
 """Hourly facility rentals for external coaches - تأجير الساعات للمدربين الخارجيين"""
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Dict, List, Optional
 import re
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
+from pymongo.errors import DuplicateKeyError
 
 from .common import db, get_current_user
 from utils.auth import require_branch_scope, resolve_branch_filter, require_permission
@@ -73,11 +75,16 @@ class BookingCreate(BaseModel):
     end_date: Optional[str] = None
     days: Optional[List[str]] = None  # recurring weekdays (english lowercase)
     start_hour: int                   # 0-23
+    lane_number: int                  # physical lane 1-5
+    orientation: str = "length"      # width occupies the whole pool
+    lane_numbers: Optional[List[int]] = None  # width: physically intersected lanes; defaults to all
     duration_hours: float = 1
     hourly_rate: float
     persons_count: Optional[int] = 0      # per-person pricing (added on top)
     person_rate: Optional[float] = 0      # price per person per hour
     day_persons: Optional[dict] = None    # recurring: per-weekday persons override {"saturday": 10, ...}
+    day_hours: Optional[Dict[str, int]] = None      # recurring: per-weekday start hour
+    day_durations: Optional[Dict[str, float]] = None  # recurring: per-weekday duration
     notes: Optional[str] = ""
     force: Optional[bool] = False     # override conflicts
 
@@ -85,12 +92,23 @@ class BookingCreate(BaseModel):
 class BookingUpdate(BaseModel):
     date: Optional[str] = None
     start_hour: Optional[int] = None
+    lane_number: Optional[int] = None
+    orientation: Optional[str] = None
+    lane_numbers: Optional[List[int]] = None
     duration_hours: Optional[float] = None
     hourly_rate: Optional[float] = None
     persons_count: Optional[int] = None
     person_rate: Optional[float] = None
     notes: Optional[str] = None
     status: Optional[str] = None  # booked / cancelled
+
+
+class ScheduleChange(BaseModel):
+    start_hour: int
+    lane_number: int
+    orientation: str = "length"
+    lane_numbers: Optional[List[int]] = None
+    scope: str = "one"  # one / future
 
 
 def _booking_total(hourly_rate: float, duration_hours: float, persons_count: int, person_rate: float) -> float:
@@ -123,40 +141,136 @@ async def _generate_receipt_number() -> str:
     return f"RR-{year}-{str(result['seq']).zfill(3)}"
 
 
+def _occupied_lanes(lane_number: Optional[int], orientation: Optional[str], lane_numbers: Optional[List[int]] = None) -> set:
+    # Old bookings did not identify a lane; treat them as pool-wide until edited.
+    if lane_number is None:
+        return set(range(1, 6))
+    if orientation == "width":
+        return set(lane_numbers) if lane_numbers else set(range(1, 6))
+    return {lane_number}
+
+
 async def _find_conflicts(branch_id: str, date: str, start_hour: int, duration_hours: float,
-                          exclude_booking_id: Optional[str] = None) -> List[dict]:
+                          lane_number: int, orientation: str, lane_numbers: Optional[List[int]] = None,
+                          exclude_booking_id: Optional[str] = None,
+                          exclude_booking_ids: Optional[List[str]] = None) -> List[dict]:
     """Conflicts against other rentals AND academy levels on branch + weekday + hour."""
     conflicts = []
     end_hour = start_hour + max(duration_hours, 0.5)
 
     q = {"branch_id": branch_id, "date": date, "status": {"$ne": "cancelled"}}
-    if exclude_booking_id:
+    if exclude_booking_ids:
+        q["id"] = {"$nin": exclude_booking_ids}
+    elif exclude_booking_id:
         q["id"] = {"$ne": exclude_booking_id}
-    others = await db.rental_bookings.find(q, {"_id": 0}).to_list(500)
+    others = await db.rental_bookings.find(q, {"_id": 0}).to_list(5000)
     for b in others:
         b_start = b.get("start_hour", 0)
         b_end = b_start + b.get("duration_hours", 1)
-        if b_start < end_hour and start_hour < b_end:
+        if b_start < end_hour and start_hour < b_end and _occupied_lanes(b.get("lane_number"), b.get("orientation"), b.get("lane_numbers")) & _occupied_lanes(lane_number, orientation, lane_numbers):
             conflicts.append({
                 "type": "rental",
                 "date": date,
-                "description": f"حجز تأجير آخر للمدرب {b.get('coach_name', '')} الساعة {b_start}:00",
+                "description": f"حجز تأجير آخر للمدرب {b.get('coach_name', '')} الساعة {b_start}:00 ({'عرض الحارات ' + ','.join(map(str, sorted(_occupied_lanes(b.get('lane_number'), b.get('orientation'), b.get('lane_numbers'))))) if b.get('orientation') == 'width' else 'حارة ' + str(b.get('lane_number') or 'غير محددة')})",
             })
 
     weekday = _weekday_of(date)
     levels = await db.levels.find(
-        {"branch_id": branch_id, "days": weekday},
-        {"_id": 0, "name": 1, "time_slot": 1},
-    ).to_list(500)
+        {"branch_id": branch_id, "is_active": {"$ne": False}},
+        {"_id": 0, "name": 1, "time_slot": 1, "days": 1},
+    ).to_list(5000)
     for lv in levels:
-        lv_hour = _parse_hour(lv.get("time_slot", ""))
-        if lv_hour is not None and start_hour <= lv_hour < end_hour:
+        if lv.get("days") and weekday not in lv["days"]:
+            continue
+        slot_text = lv.get("time_slot", "")
+        lv_hour = _parse_hour(slot_text)
+        # Older levels may say only "5:00" without AM/PM. Reserve both
+        # possibilities until the time is clarified instead of missing a clash.
+        ambiguous = lv_hour is not None and 1 <= lv_hour <= 12 and not re.search(r"(?:ص|م|am|pm)\s*$", str(slot_text), re.I)
+        possible_hours = {lv_hour, (lv_hour % 12) + 12} if ambiguous else {lv_hour}
+        if any(hour is not None and start_hour <= hour < end_hour for hour in possible_hours):
             conflicts.append({
                 "type": "level",
                 "date": date,
                 "description": f"مستوى تدريب بالأكاديمية ({lv.get('name', '')}) في {WEEKDAY_AR.get(weekday, weekday)} الساعة {lv.get('time_slot', '')}",
             })
     return conflicts
+
+
+def _booking_dates(data: BookingCreate) -> List[str]:
+    if not data.recurring:
+        if not data.date:
+            raise HTTPException(status_code=400, detail="التاريخ مطلوب")
+        try:
+            datetime.strptime(data.date, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="صيغة تاريخ غير صالحة")
+        return [data.date]
+    if not (data.start_date and data.end_date and data.days):
+        raise HTTPException(status_code=400, detail="الحجز المتكرر يحتاج تاريخ بداية ونهاية وأيام الأسبوع")
+    if any(day not in WEEKDAYS for day in data.days):
+        raise HTTPException(status_code=400, detail="أيام أسبوع غير صالحة")
+    try:
+        start = datetime.strptime(data.start_date, "%Y-%m-%d")
+        end = datetime.strptime(data.end_date, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="صيغة تاريخ غير صالحة")
+    if end < start or (end - start).days > 185:
+        raise HTTPException(status_code=400, detail="النطاق الزمني غير صالح (بحد أقصى 6 أشهر)")
+    wanted = set(data.days)
+    dates = [(start + timedelta(days=n)).strftime("%Y-%m-%d") for n in range((end - start).days + 1)
+             if WEEKDAYS[(start + timedelta(days=n)).weekday()] in wanted]
+    if not dates:
+        raise HTTPException(status_code=400, detail="لا توجد تواريخ مطابقة للأيام المختارة")
+    return dates
+
+
+def _validate_space(data: BookingCreate) -> None:
+    if data.lane_number not in range(1, 6) or data.orientation not in ("length", "width"):
+        raise HTTPException(status_code=400, detail="اختر حارة من 1 إلى 5 واتجاهًا صحيحًا")
+    if data.lane_numbers is not None and (not data.lane_numbers or any(n not in range(1, 6) for n in data.lane_numbers)):
+        raise HTTPException(status_code=400, detail="حارات العرض يجب أن تكون بين 1 و5")
+    if not 0 <= data.start_hour <= 23 or not 0 < data.duration_hours <= 12 or data.start_hour + data.duration_hours > 24:
+        raise HTTPException(status_code=400, detail="وقت الحجز أو مدته غير صالحين؛ لا يمكن عبور منتصف الليل")
+    for mapping in (data.day_hours or {}, data.day_durations or {}):
+        if any(day not in WEEKDAYS for day in mapping):
+            raise HTTPException(status_code=400, detail="أيام أسبوع غير صالحة في المواعيد")
+    for day in data.days or []:
+        hour = int((data.day_hours or {}).get(day, data.start_hour))
+        duration = float((data.day_durations or {}).get(day, data.duration_hours))
+        if not 0 <= hour <= 23 or not 0 < duration <= 12 or hour + duration > 24:
+            raise HTTPException(status_code=400, detail=f"وقت أو مدة يوم {WEEKDAY_AR.get(day, day)} غير صالحين")
+
+
+async def _preview_conflicts(data: BookingCreate, branch_id: str, dates: List[str]) -> List[dict]:
+    conflicts = []
+    for date in dates:
+        day = _weekday_of(date)
+        hour = int((data.day_hours or {}).get(day, data.start_hour))
+        duration = float((data.day_durations or {}).get(day, data.duration_hours))
+        conflicts.extend(await _find_conflicts(branch_id, date, hour, duration,
+                                                data.lane_number, data.orientation, data.lane_numbers))
+    return conflicts
+
+
+@asynccontextmanager
+async def _branch_booking_lock(branch_id: str):
+    token = str(uuid.uuid4())
+    now_dt = datetime.now(timezone.utc)
+    try:
+        lock = await db.rental_booking_locks.find_one_and_update(
+            {"_id": branch_id, "$or": [{"expires_at": {"$lte": now_dt}}, {"expires_at": {"$exists": False}}]},
+            {"$set": {"token": token, "expires_at": now_dt + timedelta(minutes=5)}},
+            upsert=True, return_document=True,
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="جارٍ حفظ حجز آخر لهذا الفرع؛ أعد المحاولة")
+    if not lock or lock.get("token") != token:
+        raise HTTPException(status_code=409, detail="جارٍ حفظ حجز آخر لهذا الفرع؛ أعد المحاولة")
+    try:
+        yield
+    finally:
+        await db.rental_booking_locks.delete_one({"_id": branch_id, "token": token})
 
 
 # ============ COACHES ============
@@ -286,6 +400,9 @@ async def list_bookings(
 @router.post("/bookings")
 async def create_booking(data: BookingCreate, current_user: dict = Depends(get_current_user)):
     await require_permission(current_user, "rentals")
+    _validate_space(data)
+    if data.force:
+        raise HTTPException(status_code=400, detail="لا يمكن تجاوز تعارض الحارات")
     persons_count = int(data.persons_count or 0)
     person_rate = float(data.person_rate or 0)
     if data.hourly_rate < 0 or persons_count < 0 or person_rate < 0:
@@ -319,44 +436,7 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
     if coach.get("branch_id") and branch_id and coach["branch_id"] != branch_id:
         raise HTTPException(status_code=400, detail="المدرب مسجل على فرع آخر")
 
-    # Build the target dates list
-    if data.recurring:
-        if not (data.start_date and data.end_date and data.days):
-            raise HTTPException(status_code=400, detail="الحجز المتكرر يحتاج تاريخ بداية ونهاية وأيام الأسبوع")
-        bad_days = [d for d in data.days if d not in WEEKDAYS]
-        if bad_days:
-            raise HTTPException(status_code=400, detail="أيام أسبوع غير صالحة")
-        try:
-            start = datetime.strptime(data.start_date, "%Y-%m-%d")
-            end = datetime.strptime(data.end_date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=400, detail="صيغة تاريخ غير صالحة")
-        if end < start or (end - start).days > 185:
-            raise HTTPException(status_code=400, detail="النطاق الزمني غير صالح (بحد أقصى 6 أشهر)")
-        wanted = set(data.days)
-        dates = []
-        cur = start
-        while cur <= end:
-            if WEEKDAYS[cur.weekday()] in wanted:
-                dates.append(cur.strftime("%Y-%m-%d"))
-            cur += timedelta(days=1)
-        if not dates:
-            raise HTTPException(status_code=400, detail="لا توجد تواريخ مطابقة للأيام المختارة")
-    else:
-        if not data.date:
-            raise HTTPException(status_code=400, detail="التاريخ مطلوب")
-        try:
-            datetime.strptime(data.date, "%Y-%m-%d")
-        except ValueError:
-            raise HTTPException(status_code=400, detail="صيغة تاريخ غير صالحة")
-        dates = [data.date]
-
-    # Conflict detection across all target dates
-    all_conflicts = []
-    for d in dates:
-        all_conflicts.extend(await _find_conflicts(branch_id, d, data.start_hour, data.duration_hours))
-    if all_conflicts and not data.force:
-        raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": all_conflicts[:30]})
+    dates = _booking_dates(data)
 
     now = datetime.now(timezone.utc).isoformat()
     recurring_group_id = str(uuid.uuid4()) if data.recurring else None
@@ -365,7 +445,9 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
         weekday = _weekday_of(d)
         # Per-weekday persons override (recurring); falls back to the shared count
         d_persons = day_persons_map.get(weekday, persons_count)
-        d_total = _booking_total(data.hourly_rate, data.duration_hours, d_persons, person_rate)
+        d_hour = int((data.day_hours or {}).get(weekday, data.start_hour))
+        d_duration = float((data.day_durations or {}).get(weekday, data.duration_hours))
+        d_total = _booking_total(data.hourly_rate, d_duration, d_persons, person_rate)
         if d_total <= 0:
             raise HTTPException(
                 status_code=400,
@@ -378,8 +460,11 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
             "branch_id": branch_id,
             "date": d,
             "weekday": weekday,
-            "start_hour": data.start_hour,
-            "duration_hours": data.duration_hours,
+            "start_hour": d_hour,
+            "lane_number": data.lane_number,
+            "orientation": data.orientation,
+            "lane_numbers": sorted(set(data.lane_numbers or range(1, 6))) if data.orientation == "width" else [data.lane_number],
+            "duration_hours": d_duration,
             "hourly_rate": data.hourly_rate,
             "persons_count": d_persons,
             "person_rate": person_rate,
@@ -393,10 +478,35 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
             "created_at": now,
             "updated_at": now,
         })
-    await db.rental_bookings.insert_many(docs)
+    # Serialize booking writes per branch, then recheck immediately before insert.
+    # The lock is short-lived and protects against two staff saving the same lane at once.
+    async with _branch_booking_lock(branch_id):
+        all_conflicts = await _preview_conflicts(data, branch_id, dates)
+        if all_conflicts:
+            raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": all_conflicts[:30]})
+        await db.rental_bookings.insert_many(docs)
     for doc in docs:
         doc.pop("_id", None)
     return {"created": len(docs), "bookings": docs, "conflicts_overridden": len(all_conflicts)}
+
+
+@router.post("/bookings/preview")
+async def preview_booking(data: BookingCreate, current_user: dict = Depends(get_current_user)):
+    await require_permission(current_user, "rentals")
+    _validate_space(data)
+    branch_id = _effective_branch_for_create(current_user, data.branch_id)
+    dates = _booking_dates(data)
+    conflicts = await _preview_conflicts(data, branch_id, dates)
+    occurrences = []
+    for date in dates:
+        day = _weekday_of(date)
+        occurrences.append({
+            "date": date,
+            "start_hour": int((data.day_hours or {}).get(day, data.start_hour)),
+            "duration_hours": float((data.day_durations or {}).get(day, data.duration_hours)),
+            "has_conflict": any(c["date"] == date for c in conflicts),
+        })
+    return {"dates": dates, "occurrences": occurrences, "conflicts": conflicts, "available": not conflicts}
 
 
 @router.put("/bookings/{booking_id}")
@@ -425,6 +535,13 @@ async def update_booking(booking_id: str, data: BookingUpdate, current_user: dic
             raise HTTPException(status_code=400, detail="صيغة تاريخ غير صالحة")
     if "start_hour" in update_data and not (0 <= update_data["start_hour"] <= 23):
         raise HTTPException(status_code=400, detail="ساعة البداية غير صالحة")
+    lane_number = update_data.get("lane_number", existing.get("lane_number"))
+    orientation = update_data.get("orientation", existing.get("orientation", "length"))
+    if ("lane_number" in update_data or "orientation" in update_data) and (lane_number not in range(1, 6) or orientation not in ("length", "width")):
+        raise HTTPException(status_code=400, detail="اختر حارة من 1 إلى 5 واتجاهًا صحيحًا")
+    lane_numbers = update_data.get("lane_numbers", existing.get("lane_numbers"))
+    if lane_numbers is not None and (not lane_numbers or any(n not in range(1, 6) for n in lane_numbers)):
+        raise HTTPException(status_code=400, detail="حارات العرض يجب أن تكون بين 1 و5")
 
     new_rate = update_data.get("hourly_rate", existing.get("hourly_rate", 0))
     new_dur = update_data.get("duration_hours", existing.get("duration_hours", 1))
@@ -437,23 +554,27 @@ async def update_booking(booking_id: str, data: BookingUpdate, current_user: dic
 
     # Re-run conflict detection when scheduling fields change or a cancelled
     # booking is reactivated (self-excluded)
-    schedule_changed = any(k in update_data for k in ("date", "start_hour", "duration_hours"))
+    schedule_changed = any(k in update_data for k in ("date", "start_hour", "duration_hours", "lane_number", "orientation", "lane_numbers"))
     new_status = update_data.get("status", existing.get("status", "booked"))
     reactivating = update_data.get("status") == "booked" and existing.get("status") == "cancelled"
-    if (schedule_changed or reactivating) and new_status != "cancelled":
-        new_date = update_data.get("date", existing.get("date"))
-        new_hour = update_data.get("start_hour", existing.get("start_hour", 0))
-        conflicts = await _find_conflicts(
-            existing.get("branch_id", ""), new_date, new_hour, new_dur,
-            exclude_booking_id=booking_id,
-        )
-        if conflicts:
-            raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": conflicts[:30]})
-
     update_data["total_amount"] = _booking_total(new_rate, new_dur, new_persons, new_person_rate)
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-
-    await db.rental_bookings.update_one({"id": booking_id}, {"$set": update_data})
+    async with _branch_booking_lock(existing.get("branch_id", "")):
+        if (schedule_changed or reactivating) and new_status != "cancelled":
+            if lane_number not in range(1, 6):
+                raise HTTPException(status_code=400, detail="حدد حارة الحجز القديم قبل تعديل الموعد")
+            new_date = update_data.get("date", existing.get("date"))
+            new_hour = update_data.get("start_hour", existing.get("start_hour", 0))
+            if new_hour + new_dur > 24:
+                raise HTTPException(status_code=400, detail="لا يمكن عبور منتصف الليل")
+            conflicts = await _find_conflicts(
+                existing.get("branch_id", ""), new_date, new_hour, new_dur,
+                lane_number, orientation, lane_numbers,
+                exclude_booking_id=booking_id,
+            )
+            if conflicts:
+                raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": conflicts[:30]})
+        await db.rental_bookings.update_one({"id": booking_id}, {"$set": update_data})
     updated = await db.rental_bookings.find_one({"id": booking_id}, {"_id": 0})
     return updated
 
@@ -472,17 +593,71 @@ async def delete_booking(booking_id: str, current_user: dict = Depends(get_curre
     return {"message": "تم الحذف"}
 
 
+@router.put("/bookings/{booking_id}/schedule")
+async def change_booking_schedule(booking_id: str, data: ScheduleChange, current_user: dict = Depends(get_current_user)):
+    await require_permission(current_user, "rentals")
+    if data.scope not in ("one", "future"):
+        raise HTTPException(status_code=400, detail="نطاق التعديل غير صالح")
+    if data.lane_number not in range(1, 6) or data.orientation not in ("length", "width"):
+        raise HTTPException(status_code=400, detail="الحارة أو الاتجاه غير صالحين")
+    if data.lane_numbers is not None and (not data.lane_numbers or any(n not in range(1, 6) for n in data.lane_numbers)):
+        raise HTTPException(status_code=400, detail="حارات العرض يجب أن تكون بين 1 و5")
+    if not 0 <= data.start_hour <= 23:
+        raise HTTPException(status_code=400, detail="ساعة البداية غير صالحة")
+    query = {"id": booking_id}
+    branch_filter = resolve_branch_filter(current_user, None)
+    if branch_filter:
+        query["branch_id"] = branch_filter
+    selected = await db.rental_bookings.find_one(query, {"_id": 0})
+    if not selected:
+        raise HTTPException(status_code=404, detail="الحجز غير موجود")
+    if selected.get("status") == "cancelled":
+        raise HTTPException(status_code=400, detail="لا يمكن تغيير موعد حجز ملغى")
+    branch_id = selected.get("branch_id", "")
+    async with _branch_booking_lock(branch_id):
+        if data.scope == "future" and selected.get("recurring_group_id"):
+            targets = await db.rental_bookings.find({
+                "branch_id": branch_id, "recurring_group_id": selected["recurring_group_id"],
+                "date": {"$gte": selected["date"]}, "status": {"$ne": "cancelled"},
+            }, {"_id": 0}).to_list(200)
+        else:
+            targets = [selected]
+        ids = [b["id"] for b in targets]
+        conflicts = []
+        for b in targets:
+            duration = b.get("duration_hours", 1)
+            if data.start_hour + duration > 24:
+                raise HTTPException(status_code=400, detail=f"موعد {b['date']} يعبر منتصف الليل")
+            conflicts.extend(await _find_conflicts(
+                branch_id, b["date"], data.start_hour, duration,
+                data.lane_number, data.orientation, data.lane_numbers,
+                exclude_booking_ids=ids,
+            ))
+        if conflicts:
+            raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": conflicts[:30]})
+        await db.rental_bookings.update_many({"id": {"$in": ids}, "branch_id": branch_id}, {"$set": {
+            "start_hour": data.start_hour,
+            "lane_number": data.lane_number,
+            "orientation": data.orientation,
+            "lane_numbers": sorted(set(data.lane_numbers or range(1, 6))) if data.orientation == "width" else [data.lane_number],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }})
+    return {"updated": len(ids)}
+
+
 @router.get("/bookings/check-conflicts")
 async def check_conflicts_endpoint(
     date: str,
     start_hour: int,
     duration_hours: float = 1,
+    lane_number: int = 1,
+    orientation: str = "length",
     branch_filter: Optional[str] = None,
     current_user: dict = Depends(get_current_user),
 ):
     await require_permission(current_user, "rentals")
     branch_id = _effective_branch_for_create(current_user, branch_filter)
-    conflicts = await _find_conflicts(branch_id, date, start_hour, duration_hours)
+    conflicts = await _find_conflicts(branch_id, date, start_hour, duration_hours, lane_number, orientation)
     return {"conflicts": conflicts}
 
 

@@ -45,6 +45,16 @@ const localDateStr = (date = new Date()) => `${date.getFullYear()}-${String(date
 const todayStr = () => localDateStr();
 const monthStr = () => todayStr().slice(0, 7);
 const monthEndStr = () => { const now = new Date(); return localDateStr(new Date(now.getFullYear(), now.getMonth() + 1, 0)); };
+const weekStartOf = (date) => {
+  const d = new Date(`${date}T12:00:00`);
+  d.setDate(d.getDate() - (d.getDay() + 1) % 7);
+  return localDateStr(d);
+};
+const addDays = (date, count) => {
+  const d = new Date(`${date}T12:00:00`);
+  d.setDate(d.getDate() + count);
+  return localDateStr(d);
+};
 
 export default function RentalsPage() {
   const { language } = useLanguage();
@@ -54,6 +64,10 @@ export default function RentalsPage() {
   const activeBranchId = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : '';
 
   const [tab, setTab] = useState('bookings');
+  const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
+  const [boardBranchChoice, setBoardBranchChoice] = useState('');
+  const boardBranchId = activeBranchId || boardBranchChoice;
+  const [weeklyBookings, setWeeklyBookings] = useState([]);
   const [coaches, setCoaches] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -74,15 +88,21 @@ export default function RentalsPage() {
   const emptyBooking = {
     coach_id: '', branch_id: '', recurring: false, date: todayStr(),
     start_date: todayStr(), end_date: '', days: [], start_hour: 17,
+    lane_number: 1, orientation: 'length', lane_numbers: [1, 2, 3, 4, 5],
     duration_hours: 1, hourly_rate: '', persons_count: '', person_rate: '', notes: '',
-    day_persons: {}, // per-weekday persons override for recurring bookings
+    day_persons: {}, day_hours: {}, day_durations: {},
   };
   const [bk, setBk] = useState({ ...emptyBooking });
   const [conflicts, setConflicts] = useState(null); // pending conflicts requiring confirmation
+  const [preview, setPreview] = useState(null);
+  useEffect(() => { setPreview(null); setConflicts(null); }, [bk]);
 
   // Per-booking edit (actual persons count / rates on an unpaid booking)
   const [editBooking, setEditBooking] = useState(null);
   const [editForm, setEditForm] = useState({ persons_count: '', person_rate: '' });
+  const [scheduleBooking, setScheduleBooking] = useState(null);
+  const [scheduleForm, setScheduleForm] = useState(null);
+  const [scheduleConflicts, setScheduleConflicts] = useState([]);
 
   // Coach dialog
   const [showCoach, setShowCoach] = useState(false);
@@ -131,6 +151,13 @@ export default function RentalsPage() {
   useEffect(() => { loadAll(); }, [loadAll]);
 
   useEffect(() => {
+    if (!boardBranchId) { setWeeklyBookings([]); return; }
+    rentalsAPI.getBookings({ start_date: weekStart, end_date: addDays(weekStart, 6), branch_filter: boardBranchId })
+      .then(r => setWeeklyBookings(r.data || []))
+      .catch(() => setWeeklyBookings([]));
+  }, [weekStart, boardBranchId, bookings]);
+
+  useEffect(() => {
     branchesAPI.getAll().then(r => setBranches(r.data || [])).catch(() => {});
   }, []);
 
@@ -149,8 +176,46 @@ export default function RentalsPage() {
   };
 
   // ===== Bookings =====
-  const submitBooking = async (force = false) => {
+  const bookingPayload = () => ({
+    coach_id: bk.coach_id,
+    branch_id: isAdmin ? (bk.branch_id || activeBranchId || undefined) : undefined,
+    recurring: bk.recurring,
+    date: bk.recurring ? undefined : bk.date,
+    start_date: bk.recurring ? bk.start_date : undefined,
+    end_date: bk.recurring ? bk.end_date : undefined,
+    days: bk.recurring ? bk.days : undefined,
+    day_persons: bk.recurring ? Object.fromEntries(Object.entries(bk.day_persons || {})
+      .filter(([d, v]) => bk.days.includes(d) && v !== '' && v != null)
+      .map(([d, v]) => [d, parseInt(v, 10) || 0])) : undefined,
+    day_hours: bk.recurring ? Object.fromEntries(Object.entries(bk.day_hours || {})
+      .filter(([d]) => bk.days.includes(d))) : undefined,
+    day_durations: bk.recurring ? Object.fromEntries(Object.entries(bk.day_durations || {})
+      .filter(([d]) => bk.days.includes(d))) : undefined,
+    start_hour: Number(bk.start_hour),
+    lane_number: Number(bk.lane_number),
+    orientation: bk.orientation,
+    lane_numbers: bk.orientation === 'width' ? bk.lane_numbers : [Number(bk.lane_number)],
+    duration_hours: parseFloat(bk.duration_hours) || 1,
+    hourly_rate: parseFloat(bk.hourly_rate) || 0,
+    persons_count: parseInt(bk.persons_count, 10) || 0,
+    person_rate: parseFloat(bk.person_rate) || 0,
+    notes: bk.notes,
+  });
+
+  const previewBooking = async () => {
+    if (isAdmin && !bk.branch_id && !activeBranchId) return toast.error(t('اختر الفرع أولًا', 'Select a branch first'));
+    setSaving(true);
+    try {
+      const res = await rentalsAPI.previewBooking(bookingPayload());
+      setPreview(res.data);
+      setConflicts(res.data.conflicts.length ? res.data.conflicts : null);
+    } catch (e) { toast.error(errDetail(e)); }
+    finally { setSaving(false); }
+  };
+
+  const submitBooking = async () => {
     if (!bk.coach_id) return toast.error(t('اختر المدرب', 'Select a coach'));
+    if (isAdmin && !bk.branch_id && !activeBranchId) return toast.error(t('اختر الفرع أولًا', 'Select a branch first'));
     const rate = parseFloat(bk.hourly_rate) || 0;
     const persons = parseInt(bk.persons_count, 10) || 0;
     const personRate = parseFloat(bk.person_rate) || 0;
@@ -171,39 +236,19 @@ export default function RentalsPage() {
     }
     setSaving(true);
     try {
-      const payload = {
-        coach_id: bk.coach_id,
-        branch_id: isAdmin ? (bk.branch_id || selectedBranchId || undefined) : undefined,
-        recurring: bk.recurring,
-        date: bk.recurring ? undefined : bk.date,
-        start_date: bk.recurring ? bk.start_date : undefined,
-        end_date: bk.recurring ? bk.end_date : undefined,
-        days: bk.recurring ? bk.days : undefined,
-        day_persons: bk.recurring
-          ? Object.fromEntries(
-              Object.entries(bk.day_persons || {})
-                .filter(([d, v]) => bk.days.includes(d) && v !== '' && v !== null && v !== undefined)
-                .map(([d, v]) => [d, parseInt(v, 10) || 0])
-            )
-          : undefined,
-        start_hour: Number(bk.start_hour),
-        duration_hours: parseFloat(bk.duration_hours) || 1,
-        hourly_rate: rate,
-        persons_count: persons,
-        person_rate: personRate,
-        notes: bk.notes,
-        force,
-      };
+      const payload = bookingPayload();
       const res = await rentalsAPI.createBooking(payload);
       toast.success(t(`تم إنشاء ${res.data.created} حجز`, `Created ${res.data.created} booking(s)`));
       setShowBooking(false);
       setConflicts(null);
+      setPreview(null);
       setBk({ ...emptyBooking });
       loadAll();
     } catch (e) {
       const d = e?.response?.data?.detail;
       if (e?.response?.status === 409 && d?.conflicts) {
         setConflicts(d.conflicts);
+        setPreview(prev => prev ? { ...prev, available: false } : prev);
       } else {
         toast.error(errDetail(e));
       }
@@ -236,6 +281,27 @@ export default function RentalsPage() {
       loadAll();
     } catch (e) { toast.error(errDetail(e)); }
     finally { setSaving(false); }
+  };
+
+  const openScheduleEdit = (b) => {
+    setScheduleBooking(b);
+    setScheduleForm({ start_hour: b.start_hour, lane_number: b.lane_number || 1,
+      orientation: b.orientation || 'length', lane_numbers: b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5], scope: 'one' });
+    setScheduleConflicts([]);
+  };
+
+  const saveScheduleEdit = async () => {
+    if (!scheduleBooking || !scheduleForm) return;
+    setSaving(true);
+    try {
+      const res = await rentalsAPI.changeBookingSchedule(scheduleBooking.id, scheduleForm);
+      toast.success(t(`تم تعديل ${res.data.updated} موعد`, `Updated ${res.data.updated} booking(s)`));
+      setScheduleBooking(null);
+      loadAll();
+    } catch (e) {
+      setScheduleConflicts(e?.response?.data?.detail?.conflicts || []);
+      toast.error(errDetail(e));
+    } finally { setSaving(false); }
   };
 
   const cancelBooking = async (b) => {
@@ -463,6 +529,47 @@ export default function RentalsPage() {
           </TabsList>
 
           <TabsContent value="bookings">
+            <Card className="mb-4"><CardContent className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-bold">{t('جدول الحارات الأسبوعي', 'Weekly lane board')}</h2>
+                  <p className="text-xs text-muted-foreground">{t('حجز العرض يشغل الحارات الخمس. الحجوزات القديمة دون حارة محددة تظهر في كل الحارات احترازيًا.', 'Width bookings use all five lanes. Legacy bookings without a lane appear on all lanes for safety.')}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {!activeBranchId && <Select value={boardBranchChoice} onValueChange={setBoardBranchChoice}>
+                    <SelectTrigger className="w-44"><SelectValue placeholder={t('اختر الفرع', 'Select branch')} /></SelectTrigger>
+                    <SelectContent>{branches.map(b => <SelectItem key={b.id} value={b.id}>{ar ? (b.name_ar || b.name) : (b.name || b.name_ar)}</SelectItem>)}</SelectContent>
+                  </Select>}
+                  <Button variant="outline" size="sm" onClick={() => setWeekStart(addDays(weekStart, -7))}>‹</Button>
+                  <span className="text-sm font-medium" dir="ltr">{weekStart} — {addDays(weekStart, 6)}</span>
+                  <Button variant="outline" size="sm" onClick={() => setWeekStart(addDays(weekStart, 7))}>›</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setWeekStart(weekStartOf(todayStr()))}>{t('اليوم', 'Today')}</Button>
+                </div>
+              </div>
+              {!boardBranchId && <p className="text-sm text-amber-700">{t('اختر الفرع لعرض إشغال الحارات.', 'Select a branch to view lane occupancy.')}</p>}
+              <div className="overflow-x-auto">
+                <div className="grid min-w-[920px] grid-cols-[90px_repeat(7,minmax(115px,1fr))] gap-1 text-xs">
+                  <div />
+                  {WEEKDAYS.map((day, index) => <div key={day.key} className="rounded bg-muted/50 p-2 text-center font-semibold">{ar ? day.ar : day.en}<div dir="ltr">{addDays(weekStart, index)}</div></div>)}
+                  {[1, 2, 3, 4, 5].map(lane => <React.Fragment key={lane}>
+                    <div className="flex items-center rounded bg-blue-50 p-2 font-semibold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>
+                    {WEEKDAYS.map((day, index) => {
+                      const date = addDays(weekStart, index);
+                      const rows = weeklyBookings.filter(b => b.date === date && b.status !== 'cancelled' && (!b.lane_number || (b.orientation === 'width' ? (!b.lane_numbers?.length || b.lane_numbers.includes(lane)) : b.lane_number === lane)))
+                        .sort((a, b) => a.start_hour - b.start_hour);
+                      return <div key={date} className="min-h-20 rounded border p-1 space-y-1">
+                        {rows.map(b => <div key={b.id} className={`rounded p-1.5 ${b.orientation === 'width' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'}`} title={b.notes || ''}>
+                          <div className="font-semibold">{hourLabel(b.start_hour, ar)} · {b.duration_hours} {t('س', 'h')}</div>
+                          <div className="truncate">{b.coach_name}</div>
+                          <div>{b.orientation === 'width' ? t('عرض', 'Width') : !b.lane_number ? t('حارة غير محددة', 'Unassigned') : t('طول', 'Length')}{isAdmin && !activeBranchId && b.branch_id ? ` · ${branchName(b.branch_id)}` : ''}</div>
+                        </div>)}
+                        {!rows.length && boardBranchId && <button type="button" className="w-full h-full text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date, lane_number: lane, branch_id: boardBranchId })); }}>+ {t('حجز', 'Book')}</button>}
+                      </div>;
+                    })}
+                  </React.Fragment>)}
+                </div>
+              </div>
+            </CardContent></Card>
             <Card className="mb-4"><CardContent className="p-4 flex flex-wrap gap-3 items-end">
               <div className="w-full text-xs text-muted-foreground">{t('تُحسب الأرقام أعلاه من الحجوزات الظاهرة بعد اختيار الفترة والفلاتر، دون الحجوزات الملغاة.', 'Summary uses the visible filtered bookings, excluding cancelled bookings.')}</div>
               <div>
@@ -505,6 +612,7 @@ export default function RentalsPage() {
                   <th className="text-right p-3">{t('اليوم', 'Day')}</th>
                   <th className="text-right p-3">{t('المدرب', 'Coach')}</th>
                   <th className="text-right p-3">{t('الوقت', 'Time')}</th>
+                  <th className="text-right p-3">{t('الحارة', 'Lane')}</th>
                   <th className="text-right p-3">{t('المدة', 'Hours')}</th>
                   <th className="text-right p-3">{t('المبلغ', 'Amount')}</th>
                   {isAdmin && <th className="text-right p-3">{t('الفرع', 'Branch')}</th>}
@@ -512,14 +620,15 @@ export default function RentalsPage() {
                   <th className="text-right p-3">{t('إجراءات', 'Actions')}</th>
                 </tr></thead>
                 <tbody>
-                  {loading && <tr><td colSpan={9} className="p-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto" /></td></tr>}
-                  {!loading && bookings.length === 0 && <tr><td colSpan={9} className="p-8 text-center"><p className="text-muted-foreground mb-3">{t('لا توجد حجوزات في الفترة والفلاتر المختارة', 'No bookings match the selected dates and filters')}</p><div className="flex justify-center gap-2"><Button variant="outline" onClick={() => { setFromDate(''); setToDate(''); setFilterCoach('all'); setFilterPay('all'); }}>{t('عرض كل الفترات', 'Show all dates')}</Button><Button onClick={openNewBooking}>{t('حجز جديد', 'New booking')}</Button></div></td></tr>}
+                  {loading && <tr><td colSpan={10} className="p-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto" /></td></tr>}
+                  {!loading && bookings.length === 0 && <tr><td colSpan={10} className="p-8 text-center"><p className="text-muted-foreground mb-3">{t('لا توجد حجوزات في الفترة والفلاتر المختارة', 'No bookings match the selected dates and filters')}</p><div className="flex justify-center gap-2"><Button variant="outline" onClick={() => { setFromDate(''); setToDate(''); setFilterCoach('all'); setFilterPay('all'); }}>{t('عرض كل الفترات', 'Show all dates')}</Button><Button onClick={openNewBooking}>{t('حجز جديد', 'New booking')}</Button></div></td></tr>}
                   {!loading && bookings.map(b => (
                     <tr key={b.id} className={`border-t hover:bg-muted/30 ${b.status === 'cancelled' ? 'opacity-50 line-through' : ''}`}>
                       <td className="p-3 font-mono text-xs">{b.date}</td>
                       <td className="p-3">{WEEKDAY_AR[b.weekday] || b.weekday}</td>
                       <td className="p-3 font-medium">{b.coach_name}</td>
                       <td className="p-3">{hourLabel(b.start_hour, ar)}</td>
+                      <td className="p-3">{b.orientation === 'width' ? t(`عرض · حارات ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join('، ')}`, `Width · lanes ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join(', ')}`) : b.lane_number ? t(`طول · حارة ${b.lane_number}`, `Length · lane ${b.lane_number}`) : t('غير محددة (قديم)', 'Unassigned (legacy)')}</td>
                       <td className="p-3">{b.duration_hours}</td>
                       <td className="p-3 font-bold">
                         {(b.total_amount || 0).toLocaleString()}
@@ -539,6 +648,7 @@ export default function RentalsPage() {
                       </td>
                       <td className="p-3">
                         <div className="flex gap-1">
+                          {b.status !== 'cancelled' && <Button size="sm" variant="ghost" title={t('تعديل الموعد والحارة', 'Edit time and lane')} onClick={() => openScheduleEdit(b)}><CalendarDays className="w-4 h-4 text-indigo-600" /></Button>}
                           {b.status !== 'cancelled' && b.payment_status === 'unpaid' && (
                             <Button size="sm" variant="ghost" title={t('تعديل العدد', 'Edit persons')} onClick={() => openEditBooking(b)} data-testid={`button-edit-booking-${b.id}`}><Pencil className="w-4 h-4 text-blue-600" /></Button>
                           )}
@@ -760,6 +870,34 @@ export default function RentalsPage() {
                 </div>
               )}
 
+              <div className="grid grid-cols-2 gap-3 rounded-md border p-3">
+                <div>
+                  <Label>{t('اتجاه الحجز', 'Booking direction')}</Label>
+                  <Select value={bk.orientation} onValueChange={v => setBk(prev => ({ ...prev, orientation: v }))}>
+                    <SelectTrigger data-testid="select-booking-orientation"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="length">{t('طول الحارة', 'Lane length')}</SelectItem>
+                      <SelectItem value="width">{t('عرض المسبح', 'Pool width')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>{t('الحارة', 'Lane')}</Label>
+                  <Select value={String(bk.lane_number)} onValueChange={v => setBk(prev => ({ ...prev, lane_number: Number(v) }))} disabled={bk.orientation === 'width'}>
+                    <SelectTrigger data-testid="select-booking-lane"><SelectValue /></SelectTrigger>
+                    <SelectContent>{[1, 2, 3, 4, 5].map(n => <SelectItem key={n} value={String(n)}>{t(`حارة ${n}`, `Lane ${n}`)}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+                {bk.orientation === 'width' && <div className="col-span-2 space-y-1">
+                  <Label>{t('الحارات التي يقطعها حجز العرض', 'Lanes crossed by the width booking')}</Label>
+                  <div className="flex flex-wrap gap-3">{[1, 2, 3, 4, 5].map(n => <label key={n} className="flex items-center gap-1 text-sm">
+                    <input type="checkbox" checked={bk.lane_numbers.includes(n)} onChange={e => setBk(prev => ({ ...prev, lane_numbers: e.target.checked ? [...prev.lane_numbers, n].sort() : prev.lane_numbers.filter(x => x !== n) }))} />
+                    {t(`حارة ${n}`, `Lane ${n}`)}
+                  </label>)}</div>
+                  <p className="text-xs text-amber-700">{t('حدد كل الحارات المتقاطعة فعليًا. جميع الحارات محددة مبدئيًا للحماية من التعارض.', 'Select every physically intersected lane. All lanes are selected by default to prevent conflicts.')}</p>
+                </div>}
+              </div>
+
               <div className="flex items-center gap-2">
                 <input id="recurring" type="checkbox" className="w-4 h-4" checked={bk.recurring} onChange={e => setBk(prev => ({ ...prev, recurring: e.target.checked }))} data-testid="checkbox-recurring" />
                 <Label htmlFor="recurring">{t('حجز متكرر (أسبوعي)', 'Recurring (weekly)')}</Label>
@@ -801,6 +939,22 @@ export default function RentalsPage() {
                     </div>
                   </div>
                   {bk.days.length > 0 && (
+                    <div className="border rounded-md p-3 bg-blue-50/50 space-y-2">
+                      <Label>{t('مواعيد كل يوم (اتركها فارغة لاستخدام الموعد الموحد)', 'Time per weekday (leave empty to use shared time)')}</Label>
+                      {WEEKDAYS.filter(w => bk.days.includes(w.key)).map(w => <div key={w.key} className="grid grid-cols-3 gap-2 items-center text-sm">
+                        <span>{ar ? w.ar : w.en}</span>
+                        <Select value={String(bk.day_hours[w.key] ?? 'shared')} onValueChange={v => setBk(prev => ({ ...prev, day_hours: { ...prev.day_hours, [w.key]: v === 'shared' ? undefined : Number(v) } }))}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="shared">{t('الوقت الموحد', 'Shared time')}</SelectItem>
+                            {Array.from({ length: 24 }, (_, i) => i).map(h => <SelectItem key={h} value={String(h)}>{hourLabel(h, ar)}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                        <Input type="number" min="0.5" max="12" step="0.5" placeholder={t('المدة الموحدة', 'Shared duration')} value={bk.day_durations[w.key] ?? ''} onChange={e => setBk(prev => ({ ...prev, day_durations: { ...prev.day_durations, [w.key]: e.target.value === '' ? undefined : Number(e.target.value) } }))} />
+                      </div>)}
+                    </div>
+                  )}
+                  {bk.days.length > 0 && (
                     <div className="border rounded-md p-3 bg-muted/20">
                       <Label className="text-xs">{t('عدد الأفراد لكل يوم (اختياري)', 'Persons per weekday (optional)')}</Label>
                       <p className="text-[11px] text-muted-foreground mb-2">
@@ -831,7 +985,7 @@ export default function RentalsPage() {
                   <Select value={String(bk.start_hour)} onValueChange={v => setBk(prev => ({ ...prev, start_hour: Number(v) }))}>
                     <SelectTrigger data-testid="select-booking-hour"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {Array.from({ length: 18 }, (_, i) => i + 6).map(h => (
+                      {Array.from({ length: 24 }, (_, i) => i).map(h => (
                         <SelectItem key={h} value={String(h)}>{hourLabel(h, ar)}</SelectItem>
                       ))}
                     </SelectContent>
@@ -868,14 +1022,15 @@ export default function RentalsPage() {
                   const overrides = bk.recurring
                     ? WEEKDAYS.filter(w => bk.days.includes(w.key) && bk.day_persons[w.key] !== '' && bk.day_persons[w.key] != null)
                     : [];
-                  if (overrides.length > 0) {
+                  if (overrides.length > 0 || (bk.recurring && Object.values(bk.day_durations || {}).some(v => v != null))) {
                     return (
                       <>
                         <div className="text-xs text-muted-foreground mb-1">{t('الإجمالي حسب اليوم:', 'Total per weekday:')}</div>
                         {WEEKDAYS.filter(w => bk.days.includes(w.key)).map(w => {
                           const raw = bk.day_persons[w.key];
                           const p = (raw === '' || raw == null) ? sharedPersons : (parseInt(raw, 10) || 0);
-                          const total = hourPart + p * personRate * dur;
+                          const dayDur = Number(bk.day_durations[w.key] ?? dur);
+                          const total = (parseFloat(bk.hourly_rate) || 0) * dayDur + p * personRate * dayDur;
                           return (
                             <div key={w.key} className="flex justify-between text-xs">
                               <span>{ar ? w.ar : w.en} ({p} {t('فرد', 'persons')})</span>
@@ -918,22 +1073,62 @@ export default function RentalsPage() {
                     {conflicts.slice(0, 8).map((c, i) => <li key={i}>{c.date}: {c.description}</li>)}
                     {conflicts.length > 8 && <li>{t(`و ${conflicts.length - 8} تعارضات أخرى...`, `and ${conflicts.length - 8} more...`)}</li>}
                   </ul>
-                  <div className="text-xs text-amber-700">{t('يمكنك المتابعة رغم التعارض أو تعديل الموعد.', 'You can proceed anyway or change the time.')}</div>
+                  <div className="text-xs text-amber-700">{t('غيّر الحارة أو الوقت لحل التعارض قبل الحفظ.', 'Change the lane or time before saving.')}</div>
                 </div>
               )}
+              {preview && <div className={`rounded-md border p-3 text-sm ${preview.available ? 'border-green-300 bg-green-50 text-green-800' : 'border-amber-300 bg-amber-50 text-amber-800'}`}>
+                <div className="font-semibold">{t(`معاينة ${preview.dates.length} موعد`, `Preview of ${preview.dates.length} bookings`)}</div>
+                <div className="text-xs mt-1 max-h-32 overflow-y-auto space-y-1">
+                  {(preview.occurrences || []).map(o => <div key={o.date} className={o.has_conflict ? 'text-red-700' : ''}>
+                    {o.date} · {hourLabel(o.start_hour, ar)} · {o.duration_hours} {t('ساعة', 'hours')} · {o.has_conflict ? t('متعارض', 'Conflict') : t('متاح', 'Available')}
+                  </div>)}
+                </div>
+              </div>}
             </div>
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => { setShowBooking(false); setConflicts(null); }}>{t('إغلاق', 'Close')}</Button>
-              {conflicts ? (
-                <Button onClick={() => submitBooking(true)} disabled={saving} className="bg-amber-600 hover:bg-amber-700" data-testid="button-force-booking">
-                  {saving && <Loader2 className="w-4 h-4 animate-spin ml-1" />}{t('تأكيد رغم التعارض', 'Confirm anyway')}
-                </Button>
-              ) : (
-                <Button onClick={() => submitBooking(false)} disabled={saving} data-testid="button-save-booking">
-                  {saving && <Loader2 className="w-4 h-4 animate-spin ml-1" />}{t('حفظ الحجز', 'Save booking')}
-                </Button>
-              )}
+              <Button variant="outline" onClick={previewBooking} disabled={saving} data-testid="button-preview-booking">{t('معاينة التوفر', 'Preview availability')}</Button>
+              <Button onClick={submitBooking} disabled={saving || !preview?.available || !!conflicts} data-testid="button-save-booking">
+                {saving && <Loader2 className="w-4 h-4 animate-spin ml-1" />}{t('حفظ الحجز', 'Save booking')}
+              </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!scheduleBooking} onOpenChange={o => { if (!o) setScheduleBooking(null); }}>
+          <DialogContent className="max-w-md" dir={ar ? 'rtl' : 'ltr'}>
+            <DialogHeader><DialogTitle>{t('تعديل موعد الحجز والحارة', 'Edit booking time and lane')}</DialogTitle></DialogHeader>
+            {scheduleBooking && scheduleForm && <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">{scheduleBooking.coach_name} · {scheduleBooking.date}</p>
+              <div>
+                <Label>{t('ساعة البداية', 'Start hour')}</Label>
+                <Select value={String(scheduleForm.start_hour)} onValueChange={v => { setScheduleForm(p => ({ ...p, start_hour: Number(v) })); setScheduleConflicts([]); }}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{Array.from({ length: 24 }, (_, i) => i).map(h => <SelectItem key={h} value={String(h)}>{hourLabel(h, ar)}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div><Label>{t('الاتجاه', 'Direction')}</Label><Select value={scheduleForm.orientation} onValueChange={v => { setScheduleForm(p => ({ ...p, orientation: v })); setScheduleConflicts([]); }}>
+                  <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+                    <SelectItem value="length">{t('طول', 'Length')}</SelectItem><SelectItem value="width">{t('عرض', 'Width')}</SelectItem>
+                  </SelectContent>
+                </Select></div>
+                <div><Label>{t('الحارة', 'Lane')}</Label><Select value={String(scheduleForm.lane_number)} onValueChange={v => { setScheduleForm(p => ({ ...p, lane_number: Number(v) })); setScheduleConflicts([]); }} disabled={scheduleForm.orientation === 'width'}>
+                  <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[1, 2, 3, 4, 5].map(n => <SelectItem key={n} value={String(n)}>{t(`حارة ${n}`, `Lane ${n}`)}</SelectItem>)}</SelectContent>
+                </Select></div>
+              </div>
+              {scheduleForm.orientation === 'width' && <div><Label>{t('الحارات المتقاطعة', 'Crossed lanes')}</Label><div className="flex gap-3 flex-wrap">
+                {[1, 2, 3, 4, 5].map(n => <label key={n} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={scheduleForm.lane_numbers.includes(n)} onChange={e => { setScheduleForm(p => ({ ...p, lane_numbers: e.target.checked ? [...p.lane_numbers, n].sort() : p.lane_numbers.filter(x => x !== n) })); setScheduleConflicts([]); }} />{n}</label>)}
+              </div></div>}
+              {scheduleBooking.recurring_group_id && <div><Label>{t('نطاق التعديل', 'Change scope')}</Label><Select value={scheduleForm.scope} onValueChange={v => setScheduleForm(p => ({ ...p, scope: v }))}>
+                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+                  <SelectItem value="one">{t('هذا الموعد فقط', 'This booking only')}</SelectItem>
+                  <SelectItem value="future">{t('هذا الموعد وكل المواعيد القادمة في السلسلة', 'This and all future bookings in the series')}</SelectItem>
+                </SelectContent>
+              </Select></div>}
+              {scheduleConflicts.length > 0 && <div className="rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">{scheduleConflicts.slice(0, 8).map((c, i) => <div key={i}>{c.date}: {c.description}</div>)}</div>}
+            </div>}
+            <DialogFooter><Button variant="outline" onClick={() => setScheduleBooking(null)}>{t('إلغاء', 'Cancel')}</Button><Button onClick={saveScheduleEdit} disabled={saving || (scheduleForm?.orientation === 'width' && !scheduleForm?.lane_numbers?.length)}>{t('حفظ الموعد', 'Save time')}</Button></DialogFooter>
           </DialogContent>
         </Dialog>
 
