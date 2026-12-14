@@ -685,8 +685,12 @@ export default function RentalsPage() {
                 </div>
               </div>
             </CardContent></Card>
-            <Card className="mb-4"><CardContent className="p-4 flex flex-wrap gap-3 items-end">
-              <div className="w-full text-xs text-muted-foreground">{t('تُحسب الأرقام أعلاه من الحجوزات الظاهرة بعد اختيار الفترة والفلاتر، دون الحجوزات الملغاة.', 'Summary uses the visible filtered bookings, excluding cancelled bookings.')}</div>
+            <Card className="mb-4 border-slate-200 shadow-sm"><CardContent className="p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                <div><h2 className="font-bold text-base">{t('الحجوزات المسجلة', 'Recorded bookings')}</h2><p className="text-xs text-muted-foreground">{t('ابحث بالفترة والمدرب وحالة الدفع، ثم عدّل الحجز من صفه.', 'Filter by date, coach and payment, then edit a booking from its row.')}</p></div>
+                <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">{t(`${bookings.length} حجز`, `${bookings.length} bookings`)}</Badge>
+              </div>
+              <div className="flex flex-wrap gap-3 items-end">
               <div>
                 <Label className="text-xs">{t('من', 'From')}</Label>
                 <Input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="w-40" data-testid="input-rentals-from" />
@@ -718,11 +722,13 @@ export default function RentalsPage() {
               </div>
               <Button variant="outline" onClick={() => { setFromDate(monthStr() + '-01'); setToDate(monthEndStr()); setFilterCoach('all'); setFilterPay('all'); }}>{t('الشهر الحالي', 'This month')}</Button>
               <Button variant="ghost" onClick={() => { setFromDate(''); setToDate(''); setFilterCoach('all'); setFilterPay('all'); }}>{t('كل الفترات', 'All dates')}</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{t('الأرقام أعلاه تحسب الحجوزات المطابقة للفلاتر، دون الحجوزات الملغاة.', 'The summary above counts matching bookings, excluding cancelled bookings.')}</p>
             </CardContent></Card>
 
-            <Card><CardContent className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50"><tr>
+            <Card className="overflow-hidden border-slate-200 shadow-sm"><CardContent className="p-0 overflow-x-auto">
+              <table className="w-full min-w-[1050px] text-sm">
+                <thead className="bg-slate-100 text-slate-700"><tr>
                   <th className="text-right p-3">{t('التاريخ', 'Date')}</th>
                   <th className="text-right p-3">{t('اليوم', 'Day')}</th>
                   <th className="text-right p-3">{t('المدرب', 'Coach')}</th>
@@ -738,13 +744,13 @@ export default function RentalsPage() {
                   {loading && <tr><td colSpan={10} className="p-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto" /></td></tr>}
                   {!loading && bookingLoadError && <tr><td colSpan={10} className="p-8 text-center"><p className="text-red-600 mb-3">{t('تعذر تحميل قائمة الحجوزات. جرّب التحديث.', 'Could not load bookings. Please retry.')}</p><Button variant="outline" onClick={loadAll}>{t('تحديث الحجوزات', 'Reload bookings')}</Button></td></tr>}
                   {!loading && !bookingLoadError && bookings.length === 0 && <tr><td colSpan={10} className="p-8 text-center"><p className="text-muted-foreground mb-3">{t('لا توجد حجوزات في الفترة والفلاتر المختارة', 'No bookings match the selected dates and filters')}</p><div className="flex justify-center gap-2"><Button variant="outline" onClick={() => { setFromDate(''); setToDate(''); setFilterCoach('all'); setFilterPay('all'); }}>{t('عرض كل الفترات', 'Show all dates')}</Button><Button onClick={openNewBooking}>{t('حجز جديد', 'New booking')}</Button></div></td></tr>}
-                  {!loading && !bookingLoadError && bookings.map(b => (
-                    <tr key={b.id} className={`border-t hover:bg-muted/30 ${b.status === 'cancelled' ? 'opacity-50 line-through' : ''}`}>
-                      <td className="p-3 font-mono text-xs">{b.date}</td>
-                      <td className="p-3">{WEEKDAY_AR[b.weekday] || b.weekday}</td>
-                      <td className="p-3 font-medium">{b.coach_name}</td>
-                      <td className="p-3">{hourLabel(b.start_hour, ar)}</td>
-                      <td className="p-3">{b.orientation === 'width' ? t(`عرض · حارات ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join('، ')}`, `Width · lanes ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join(', ')}`) : b.lane_number ? t(`طول · حارة ${b.lane_number}`, `Length · lane ${b.lane_number}`) : t('غير محددة (قديم)', 'Unassigned (legacy)')}</td>
+                  {!loading && !bookingLoadError && bookings.map((b, index) => (
+                    <tr key={b.id} className={`border-t hover:bg-blue-50/60 ${index % 2 ? 'bg-slate-50/60' : 'bg-white'} ${index > 0 && bookings[index - 1].date !== b.date ? 'border-t-2 border-t-slate-200' : ''} ${b.status === 'cancelled' ? 'opacity-50' : ''}`}>
+                      <td className="p-3 font-mono text-xs whitespace-nowrap text-slate-700">{b.date}</td>
+                      <td className="p-3 text-slate-500">{WEEKDAY_AR[b.weekday] || b.weekday}</td>
+                      <td className="p-3 font-semibold text-slate-900">{b.coach_name}</td>
+                      <td className="p-3 whitespace-nowrap font-medium">{hourLabel(b.start_hour, ar)}</td>
+                      <td className="p-3"><span className="inline-block rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-800">{b.orientation === 'width' ? t(`عرض · حارات ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join('، ')}`, `Width · lanes ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join(', ')}`) : b.lane_number ? t(`طول · حارة ${b.lane_number}`, `Length · lane ${b.lane_number}`) : t('غير محددة (قديم)', 'Unassigned (legacy)')}</span></td>
                       <td className="p-3">{b.duration_hours}</td>
                       <td className="p-3 font-bold">
                         {(b.total_amount || 0).toLocaleString()}
@@ -763,10 +769,10 @@ export default function RentalsPage() {
                             : <Badge variant="outline" className="bg-amber-50 text-amber-700 text-xs">{t('غير مدفوع', 'Unpaid')}</Badge>}
                       </td>
                       <td className="p-3">
-                        <div className="flex gap-1">
-                          {b.status !== 'cancelled' && <Button size="sm" variant="ghost" title={t('تعديل الموعد والحارة', 'Edit time and lane')} onClick={() => openScheduleEdit(b)}><CalendarDays className="w-4 h-4 text-indigo-600" /></Button>}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          {b.status !== 'cancelled' && <Button size="sm" variant="outline" className="h-8 w-8 p-0" title={t('تعديل الموعد والحارة', 'Edit time and lane')} aria-label={t('تعديل الموعد والحارة', 'Edit time and lane')} onClick={() => openScheduleEdit(b)}><CalendarDays className="w-4 h-4 text-indigo-600" /></Button>}
                           {b.status !== 'cancelled' && b.payment_status === 'unpaid' && (
-                            <Button size="sm" variant="ghost" title={t('تعديل العدد', 'Edit persons')} onClick={() => openEditBooking(b)} data-testid={`button-edit-booking-${b.id}`}><Pencil className="w-4 h-4 text-blue-600" /></Button>
+                            <Button size="sm" variant="outline" className="h-8 w-8 p-0" title={t('تعديل العدد', 'Edit persons')} aria-label={t('تعديل العدد', 'Edit persons')} onClick={() => openEditBooking(b)} data-testid={`button-edit-booking-${b.id}`}><Pencil className="w-4 h-4 text-blue-600" /></Button>
                           )}
                           {b.status !== 'cancelled' && b.payment_status === 'unpaid' && (
                             <Button size="sm" variant="outline" onClick={() => openPaymentDialog(b.coach_id, b.id)}>{t('تسجيل الدفع', 'Record payment')}</Button>
