@@ -74,7 +74,7 @@ export default function RentalsPage() {
   const [tab, setTab] = useState('bookings');
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
-  const [boardLane, setBoardLane] = useState('1');
+  const [boardLane, setBoardLane] = useState('all');
   const [laneSlots, setLaneSlots] = useState([]);
   const [showSlotEditor, setShowSlotEditor] = useState(false);
   const [draftHours, setDraftHours] = useState(DEFAULT_SLOT_HOURS);
@@ -98,8 +98,8 @@ export default function RentalsPage() {
   const [saving, setSaving] = useState(false);
 
   // Filters
-  const [fromDate, setFromDate] = useState(() => monthStr() + '-01');
-  const [toDate, setToDate] = useState(monthEndStr);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [filterCoach, setFilterCoach] = useState('all');
   const [filterPay, setFilterPay] = useState('all');
   const [reportMonth, setReportMonth] = useState(monthStr());
