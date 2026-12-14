@@ -75,7 +75,7 @@ export default function RentalsPage() {
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
   const [boardLane, setBoardLane] = useState('all');
-  const [slotLane, setSlotLane] = useState('1');
+  const [slotLanes, setSlotLanes] = useState([1]);
   const [laneSlots, setLaneSlots] = useState([]);
   const [showSlotEditor, setShowSlotEditor] = useState(false);
   const [draftHours, setDraftHours] = useState(DEFAULT_SLOT_HOURS);
@@ -123,7 +123,8 @@ export default function RentalsPage() {
   const [bookingSlotsLoading, setBookingSlotsLoading] = useState(false);
   const [conflicts, setConflicts] = useState(null); // pending conflicts requiring confirmation
   const [preview, setPreview] = useState(null);
-  useEffect(() => { setPreview(null); setConflicts(null); }, [bk]);
+  const [overrideLevels, setOverrideLevels] = useState(false);
+  useEffect(() => { setPreview(null); setConflicts(null); setOverrideLevels(false); }, [bk]);
 
   // Per-booking edit (actual persons count / rates on an unpaid booking)
   const [editBooking, setEditBooking] = useState(null);
@@ -207,8 +208,8 @@ export default function RentalsPage() {
   }, [showBooking, bookingBranchId, boardBranchId, laneSlots]);
 
   useEffect(() => {
-    setDraftHours(configuredHours(Number(slotLane), boardWeekday) || DEFAULT_SLOT_HOURS);
-  }, [slotLane, boardWeekday, laneSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+    setDraftHours(configuredHours(slotLanes[0], boardWeekday) || DEFAULT_SLOT_HOURS);
+  }, [slotLanes[0], boardWeekday, laneSlots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setShowSlotEditor(false); }, [boardWeekday]);
 
@@ -234,10 +235,10 @@ export default function RentalsPage() {
     if (!boardBranchId || draftHours.length === 0) return;
     setSavingSlots(true);
     try {
-      const res = await rentalsAPI.updateLaneSlots({ branch_id: boardBranchId, lane_number: Number(slotLane), weekday: boardWeekday, hours: draftHours });
-      setLaneSlots(previous => [...previous.filter(slot => !(slot.lane_number === Number(slotLane) && slot.weekday === boardWeekday)), res.data]);
+      const saved = await Promise.all(slotLanes.map(lane => rentalsAPI.updateLaneSlots({ branch_id: boardBranchId, lane_number: lane, weekday: boardWeekday, hours: draftHours })));
+      setLaneSlots(previous => [...previous.filter(slot => !(slotLanes.includes(slot.lane_number) && slot.weekday === boardWeekday)), ...saved.map(res => res.data)]);
       setShowSlotEditor(false);
-      toast.success(t('تم حفظ مواعيد الحارة لهذا اليوم من الأسبوع', 'Lane hours saved for this weekday'));
+      toast.success(t('تم حفظ مواعيد الحارات المحددة لهذا اليوم من الأسبوع', 'Selected lane hours saved for this weekday'));
     } catch (e) { toast.error(errDetail(e)); }
     finally { setSavingSlots(false); }
   };
@@ -322,12 +323,13 @@ export default function RentalsPage() {
     }
     setSaving(true);
     try {
-      const payload = bookingPayload();
+      const payload = { ...bookingPayload(), force: overrideLevels };
       const res = await rentalsAPI.createBooking(payload);
       toast.success(t(`تم إنشاء ${res.data.created} حجز`, `Created ${res.data.created} booking(s)`));
       setShowBooking(false);
       setConflicts(null);
       setPreview(null);
+      setOverrideLevels(false);
       setBk({ ...emptyBooking });
       loadAll();
     } catch (e) {
@@ -670,13 +672,15 @@ export default function RentalsPage() {
               </div>
               {showSlotEditor && <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/20 p-2 text-xs">
                 <span className="font-semibold self-center">{t(`ساعات ${WEEKDAY_AR[boardWeekday]} ·`, `${boardWeekday} hours ·`)}</span>
-                <Select value={slotLane} onValueChange={setSlotLane}><SelectTrigger className="w-28 h-8"><SelectValue /></SelectTrigger><SelectContent>{[1, 2, 3, 4, 5].map(lane => <SelectItem key={lane} value={String(lane)}>{t(`حارة ${lane}`, `Lane ${lane}`)}</SelectItem>)}</SelectContent></Select>
+                <div className="flex flex-wrap gap-1" role="group" aria-label={t('الحارات المحددة', 'Selected lanes')}>
+                  {[1, 2, 3, 4, 5].map(lane => <Button key={lane} type="button" size="sm" variant={slotLanes.includes(lane) ? 'default' : 'outline'} aria-pressed={slotLanes.includes(lane)} onClick={() => setSlotLanes(current => current.includes(lane) ? (current.length > 1 ? current.filter(item => item !== lane) : current) : [...current, lane].sort((a, b) => a - b))}>{t(`حارة ${lane}`, `Lane ${lane}`)}</Button>)}
+                </div>
                 <div><Label className="text-xs">{t('من', 'From')}</Label><Select value={String(Math.min(...draftHours))} onValueChange={value => setDraftHours(Array.from({ length: Math.max(1, Math.max(...draftHours) - Number(value) + 1) }, (_, i) => Number(value) + i))}><SelectTrigger className="w-28 h-8"><SelectValue /></SelectTrigger><SelectContent>{ALL_HOURS.filter(hour => hour <= Math.max(...draftHours)).map(hour => <SelectItem key={hour} value={String(hour)}>{hourLabel(hour, ar)}</SelectItem>)}</SelectContent></Select></div>
                 <div><Label className="text-xs">{t('إلى', 'To')}</Label><Select value={String(Math.max(...draftHours) + 1)} onValueChange={value => setDraftHours(Array.from({ length: Number(value) - Math.min(...draftHours) }, (_, i) => Math.min(...draftHours) + i))}><SelectTrigger className="w-28 h-8"><SelectValue /></SelectTrigger><SelectContent>{Array.from({ length: 24 - Math.min(...draftHours) }, (_, i) => Math.min(...draftHours) + i + 1).map(hour => <SelectItem key={hour} value={String(hour)}>{hourLabel(hour, ar)}</SelectItem>)}</SelectContent></Select></div>
                 <Button type="button" variant="outline" size="sm" disabled={Math.max(...draftHours) >= 23} onClick={() => setDraftHours(current => [...current, Math.max(...current) + 1].sort((a, b) => a - b))}>{t('+ إضافة ساعة', '+ Add hour')}</Button>
                 <Button type="button" variant="outline" size="sm" disabled={draftHours.length <= 1} onClick={() => setDraftHours(current => current.filter(hour => hour !== Math.max(...current)))}>{t('− إخفاء ساعة', '− Hide hour')}</Button>
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
-                <span className="text-muted-foreground self-center">{t('الحجوزات القديمة تظل ظاهرة.', 'Existing bookings remain visible.')}</span>
+                <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
               <div className="overflow-x-auto">
                 <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1100px]' : 'min-w-[420px]'}`}>
@@ -1189,7 +1193,7 @@ export default function RentalsPage() {
                     {conflicts.slice(0, 8).map((c, i) => <li key={i}>{c.date}: {c.description}</li>)}
                     {conflicts.length > 8 && <li>{t(`و ${conflicts.length - 8} تعارضات أخرى...`, `and ${conflicts.length - 8} more...`)}</li>}
                   </ul>
-                  <div className="text-xs text-amber-700">{t('غيّر الحارة أو الوقت لحل التعارض قبل الحفظ.', 'Change the lane or time before saving.')}</div>
+                  {conflicts.every(c => c.type === 'level') ? <label className="flex items-center gap-2 text-xs font-medium text-amber-900"><input type="checkbox" checked={overrideLevels} onChange={e => setOverrideLevels(e.target.checked)} />{t('تجاوز تعارض مواعيد الأكاديمية وحفظ الحجز', 'Override academy schedule conflicts and save booking')}</label> : <div className="text-xs text-amber-700">{t('غيّر الحارة أو الوقت لحل التعارض قبل الحفظ.', 'Change the lane or time before saving.')}</div>}
                 </div>
               )}
               {preview && <div className={`rounded-md border p-3 text-sm ${preview.available ? 'border-green-300 bg-green-50 text-green-800' : 'border-amber-300 bg-amber-50 text-amber-800'}`}>
@@ -1204,7 +1208,7 @@ export default function RentalsPage() {
             <DialogFooter className="gap-2">
               <Button variant="outline" onClick={() => { setShowBooking(false); setConflicts(null); }}>{t('إغلاق', 'Close')}</Button>
               <Button variant="outline" onClick={previewBooking} disabled={saving} data-testid="button-preview-booking">{t('معاينة التوفر', 'Preview availability')}</Button>
-              <Button onClick={submitBooking} disabled={saving || !preview?.available || !!conflicts} data-testid="button-save-booking">
+              <Button onClick={submitBooking} disabled={saving || (!preview?.available && !(overrideLevels && conflicts?.length && conflicts.every(c => c.type === 'level')))} data-testid="button-save-booking">
                 {saving && <Loader2 className="w-4 h-4 animate-spin ml-1" />}{t('حفظ الحجز', 'Save booking')}
               </Button>
             </DialogFooter>

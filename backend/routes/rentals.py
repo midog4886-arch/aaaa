@@ -284,6 +284,10 @@ async def _preview_conflicts(data: BookingCreate, branch_id: str, dates: List[st
     return conflicts
 
 
+def _blocking_conflicts(conflicts: List[dict], force: bool) -> List[dict]:
+    return [conflict for conflict in conflicts if not force or conflict.get("type") != "level"]
+
+
 @asynccontextmanager
 async def _branch_booking_lock(branch_id: str):
     token = str(uuid.uuid4())
@@ -458,8 +462,6 @@ async def list_bookings(
 async def create_booking(data: BookingCreate, current_user: dict = Depends(get_current_user)):
     await require_permission(current_user, "rentals")
     _validate_space(data)
-    if data.force:
-        raise HTTPException(status_code=400, detail="لا يمكن تجاوز تعارض الحارات")
     persons_count = int(data.persons_count or 0)
     person_rate = float(data.person_rate or 0)
     if data.pricing_mode not in ("hourly", "person", "fixed") or data.hourly_rate < 0 or persons_count < 0 or person_rate < 0 or (data.fixed_amount or 0) < 0:
@@ -541,7 +543,8 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
     # The lock is short-lived and protects against two staff saving the same lane at once.
     async with _branch_booking_lock(branch_id):
         all_conflicts = await _preview_conflicts(data, branch_id, dates)
-        if all_conflicts:
+        blocking_conflicts = _blocking_conflicts(all_conflicts, bool(data.force))
+        if blocking_conflicts:
             raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": all_conflicts[:30]})
         await db.rental_bookings.insert_many(docs)
     for doc in docs:

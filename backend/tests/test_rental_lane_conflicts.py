@@ -62,6 +62,12 @@ def test_configured_lane_hours_reject_unselected_start(monkeypatch):
     assert any(item["type"] == "lane_hours" for item in conflicts)
 
 
+def test_override_only_skips_academy_level_conflicts():
+    conflicts = [{"type": "level"}, {"type": "rental"}, {"type": "lane_hours"}]
+    assert rentals._blocking_conflicts(conflicts, False) == conflicts
+    assert rentals._blocking_conflicts(conflicts, True) == conflicts[1:]
+
+
 def test_recurring_dates_include_only_selected_weekdays():
     data = rentals.BookingCreate(
         coach_id="coach", recurring=True, start_date="2026-12-12", end_date="2026-12-19",
