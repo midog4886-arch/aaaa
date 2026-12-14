@@ -80,6 +80,8 @@ class BookingCreate(BaseModel):
     lane_numbers: Optional[List[int]] = None  # width: physically intersected lanes; defaults to all
     duration_hours: float = 1
     hourly_rate: float
+    pricing_mode: str = "hourly"
+    fixed_amount: Optional[float] = 0
     persons_count: Optional[int] = 0      # per-person pricing (added on top)
     person_rate: Optional[float] = 0      # price per person per hour
     day_persons: Optional[dict] = None    # recurring: per-weekday persons override {"saturday": 10, ...}
@@ -97,6 +99,8 @@ class BookingUpdate(BaseModel):
     lane_numbers: Optional[List[int]] = None
     duration_hours: Optional[float] = None
     hourly_rate: Optional[float] = None
+    pricing_mode: Optional[str] = None
+    fixed_amount: Optional[float] = None
     persons_count: Optional[int] = None
     person_rate: Optional[float] = None
     notes: Optional[str] = None
@@ -118,7 +122,12 @@ class LaneSlotsUpdate(BaseModel):
     hours: List[int]
 
 
-def _booking_total(hourly_rate: float, duration_hours: float, persons_count: int, person_rate: float) -> float:
+def _booking_total(hourly_rate: float, duration_hours: float, persons_count: int, person_rate: float,
+                   pricing_mode: str = "hourly", fixed_amount: float = 0) -> float:
+    if pricing_mode == "fixed":
+        return round(fixed_amount, 2)
+    if pricing_mode == "person":
+        return round(persons_count * person_rate * duration_hours, 2)
     return round((hourly_rate * duration_hours) + (persons_count * person_rate * duration_hours), 2)
 
 
@@ -152,8 +161,10 @@ def _occupied_lanes(lane_number: Optional[int], orientation: Optional[str], lane
     # Old bookings did not identify a lane; treat them as pool-wide until edited.
     if lane_number is None:
         return set(range(1, 6))
+    if lane_numbers:
+        return set(lane_numbers)
     if orientation == "width":
-        return set(lane_numbers) if lane_numbers else set(range(1, 6))
+        return set(range(1, 6))
     return {lane_number}
 
 
@@ -247,7 +258,9 @@ def _validate_space(data: BookingCreate) -> None:
     if data.lane_number not in range(1, 6) or data.orientation not in ("length", "width"):
         raise HTTPException(status_code=400, detail="اختر حارة من 1 إلى 5 واتجاهًا صحيحًا")
     if data.lane_numbers is not None and (not data.lane_numbers or any(n not in range(1, 6) for n in data.lane_numbers)):
-        raise HTTPException(status_code=400, detail="حارات العرض يجب أن تكون بين 1 و5")
+        raise HTTPException(status_code=400, detail="اختر حارة واحدة على الأقل من 1 إلى 5")
+    if data.lane_numbers is not None and data.lane_number not in data.lane_numbers:
+        raise HTTPException(status_code=400, detail="الحارة الأساسية يجب أن تكون ضمن الحارات المختارة")
     if not 0 <= data.start_hour <= 23 or not 0 < data.duration_hours <= 12 or data.start_hour + data.duration_hours > 24:
         raise HTTPException(status_code=400, detail="وقت الحجز أو مدته غير صالحين؛ لا يمكن عبور منتصف الليل")
     for mapping in (data.day_hours or {}, data.day_durations or {}):
@@ -449,7 +462,7 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
         raise HTTPException(status_code=400, detail="لا يمكن تجاوز تعارض الحارات")
     persons_count = int(data.persons_count or 0)
     person_rate = float(data.person_rate or 0)
-    if data.hourly_rate < 0 or persons_count < 0 or person_rate < 0:
+    if data.pricing_mode not in ("hourly", "person", "fixed") or data.hourly_rate < 0 or persons_count < 0 or person_rate < 0 or (data.fixed_amount or 0) < 0:
         raise HTTPException(status_code=400, detail="قيم غير صالحة")
     if data.duration_hours <= 0 or data.duration_hours > 12:
         raise HTTPException(status_code=400, detail="مدة الحجز غير صالحة")
@@ -468,7 +481,7 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
                 raise HTTPException(status_code=400, detail="عدد أفراد غير صالح")
             day_persons_map[k] = iv
 
-    if not day_persons_map and _booking_total(data.hourly_rate, data.duration_hours, persons_count, person_rate) <= 0:
+    if not day_persons_map and _booking_total(data.hourly_rate, data.duration_hours, persons_count, person_rate, data.pricing_mode, data.fixed_amount or 0) <= 0:
         raise HTTPException(status_code=400, detail="يجب إدخال سعر الساعة أو سعر الفرد وعدد الأفراد")
     if not (0 <= data.start_hour <= 23):
         raise HTTPException(status_code=400, detail="ساعة البداية غير صالحة")
@@ -491,7 +504,7 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
         d_persons = day_persons_map.get(weekday, persons_count)
         d_hour = int((data.day_hours or {}).get(weekday, data.start_hour))
         d_duration = float((data.day_durations or {}).get(weekday, data.duration_hours))
-        d_total = _booking_total(data.hourly_rate, d_duration, d_persons, person_rate)
+        d_total = _booking_total(data.hourly_rate, d_duration, d_persons, person_rate, data.pricing_mode, data.fixed_amount or 0)
         if d_total <= 0:
             raise HTTPException(
                 status_code=400,
@@ -507,9 +520,11 @@ async def create_booking(data: BookingCreate, current_user: dict = Depends(get_c
             "start_hour": d_hour,
             "lane_number": data.lane_number,
             "orientation": data.orientation,
-            "lane_numbers": sorted(set(data.lane_numbers or range(1, 6))) if data.orientation == "width" else [data.lane_number],
+            "lane_numbers": sorted(set(data.lane_numbers or (range(1, 6) if data.orientation == "width" else [data.lane_number]))),
             "duration_hours": d_duration,
             "hourly_rate": data.hourly_rate,
+            "pricing_mode": data.pricing_mode,
+            "fixed_amount": data.fixed_amount or 0,
             "persons_count": d_persons,
             "person_rate": person_rate,
             "total_amount": d_total,
@@ -566,6 +581,7 @@ async def update_booking(booking_id: str, data: BookingUpdate, current_user: dic
     if existing.get("payment_status") == "paid" and (
         data.hourly_rate is not None or data.duration_hours is not None
         or data.persons_count is not None or data.person_rate is not None
+        or data.pricing_mode is not None or data.fixed_amount is not None
     ):
         raise HTTPException(status_code=400, detail="لا يمكن تعديل مبلغ حجز مدفوع؛ احذف الدفعة أولاً")
 
@@ -591,9 +607,11 @@ async def update_booking(booking_id: str, data: BookingUpdate, current_user: dic
     new_dur = update_data.get("duration_hours", existing.get("duration_hours", 1))
     new_persons = int(update_data.get("persons_count", existing.get("persons_count", 0)) or 0)
     new_person_rate = float(update_data.get("person_rate", existing.get("person_rate", 0)) or 0)
-    if new_dur <= 0 or new_dur > 12 or new_rate < 0 or new_persons < 0 or new_person_rate < 0:
+    new_mode = update_data.get("pricing_mode", existing.get("pricing_mode", "hourly"))
+    new_fixed = float(update_data.get("fixed_amount", existing.get("fixed_amount", 0)) or 0)
+    if new_mode not in ("hourly", "person", "fixed") or new_dur <= 0 or new_dur > 12 or new_rate < 0 or new_persons < 0 or new_person_rate < 0 or new_fixed < 0:
         raise HTTPException(status_code=400, detail="قيم غير صالحة")
-    if _booking_total(new_rate, new_dur, new_persons, new_person_rate) <= 0:
+    if _booking_total(new_rate, new_dur, new_persons, new_person_rate, new_mode, new_fixed) <= 0:
         raise HTTPException(status_code=400, detail="يجب إدخال سعر الساعة أو سعر الفرد وعدد الأفراد")
 
     # Re-run conflict detection when scheduling fields change or a cancelled
@@ -601,7 +619,7 @@ async def update_booking(booking_id: str, data: BookingUpdate, current_user: dic
     schedule_changed = any(k in update_data for k in ("date", "start_hour", "duration_hours", "lane_number", "orientation", "lane_numbers"))
     new_status = update_data.get("status", existing.get("status", "booked"))
     reactivating = update_data.get("status") == "booked" and existing.get("status") == "cancelled"
-    update_data["total_amount"] = _booking_total(new_rate, new_dur, new_persons, new_person_rate)
+    update_data["total_amount"] = _booking_total(new_rate, new_dur, new_persons, new_person_rate, new_mode, new_fixed)
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     async with _branch_booking_lock(existing.get("branch_id", "")):
         if (schedule_changed or reactivating) and new_status != "cancelled":
@@ -683,7 +701,7 @@ async def change_booking_schedule(booking_id: str, data: ScheduleChange, current
             "start_hour": data.start_hour,
             "lane_number": data.lane_number,
             "orientation": data.orientation,
-            "lane_numbers": sorted(set(data.lane_numbers or range(1, 6))) if data.orientation == "width" else [data.lane_number],
+            "lane_numbers": sorted(set(data.lane_numbers or (range(1, 6) if data.orientation == "width" else [data.lane_number]))),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }})
     return {"updated": len(ids)}

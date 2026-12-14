@@ -57,9 +57,9 @@ const addDays = (date, count) => {
   d.setDate(d.getDate() + count);
   return localDateStr(d);
 };
-const bookingUsesLane = (booking, lane) => !booking.lane_number || (booking.orientation === 'width'
-  ? (!booking.lane_numbers?.length || booking.lane_numbers.includes(lane))
-  : Number(booking.lane_number) === lane);
+const bookingUsesLane = (booking, lane) => !booking.lane_number || (booking.lane_numbers?.length
+  ? booking.lane_numbers.includes(lane)
+  : booking.orientation === 'width' || Number(booking.lane_number) === lane);
 const DEFAULT_SLOT_HOURS = Array.from({ length: 14 }, (_, index) => index + 8);
 const ALL_HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 const weekdayOf = date => WEEKDAYS[(new Date(`${date}T12:00:00`).getDay() + 1) % 7].key;
@@ -113,8 +113,8 @@ export default function RentalsPage() {
   const emptyBooking = {
     coach_id: '', branch_id: '', recurring: false, date: todayStr(),
     start_date: todayStr(), end_date: '', days: [], start_hour: 17,
-    lane_number: 1, orientation: 'length', lane_numbers: [1, 2, 3, 4, 5],
-    duration_hours: 1, hourly_rate: '', persons_count: '', person_rate: '', notes: '',
+    lane_number: 1, orientation: 'length', lane_numbers: [1],
+    duration_hours: 1, pricing_mode: 'fixed', fixed_amount: '', hourly_rate: '', persons_count: '', person_rate: '', notes: '',
     day_persons: {}, day_hours: {}, day_durations: {},
   };
   const [bk, setBk] = useState({ ...emptyBooking });
@@ -127,7 +127,7 @@ export default function RentalsPage() {
 
   // Per-booking edit (actual persons count / rates on an unpaid booking)
   const [editBooking, setEditBooking] = useState(null);
-  const [editForm, setEditForm] = useState({ persons_count: '', person_rate: '' });
+  const [editForm, setEditForm] = useState({ persons_count: '', person_rate: '', fixed_amount: '' });
   const [scheduleBooking, setScheduleBooking] = useState(null);
   const [scheduleForm, setScheduleForm] = useState(null);
   const [scheduleConflicts, setScheduleConflicts] = useState([]);
@@ -243,7 +243,7 @@ export default function RentalsPage() {
   };
 
   const bookingHourOptionsForDay = weekday => {
-    const lanes = bk.orientation === 'width' ? (bk.lane_numbers.length ? bk.lane_numbers : [1, 2, 3, 4, 5]) : [Number(bk.lane_number)];
+    const lanes = bk.lane_numbers.length ? bk.lane_numbers : [Number(bk.lane_number)];
     return ALL_HOURS.filter(hour => lanes.every(lane => {
       const hours = bookingSlots.find(slot => slot.lane_number === lane && slot.weekday === weekday)?.hours || DEFAULT_SLOT_HOURS;
       return hours.includes(hour);
@@ -274,11 +274,13 @@ export default function RentalsPage() {
     day_durations: bk.recurring ? Object.fromEntries(Object.entries(bk.day_durations || {})
       .filter(([d]) => bk.days.includes(d))) : undefined,
     start_hour: Number(bk.start_hour),
-    lane_number: Number(bk.lane_number),
+    lane_number: Number(bk.lane_numbers[0] || bk.lane_number),
     orientation: bk.orientation,
-    lane_numbers: bk.orientation === 'width' ? bk.lane_numbers : [Number(bk.lane_number)],
+    lane_numbers: bk.lane_numbers,
     duration_hours: parseFloat(bk.duration_hours) || 1,
     hourly_rate: parseFloat(bk.hourly_rate) || 0,
+    pricing_mode: bk.pricing_mode,
+    fixed_amount: parseFloat(bk.fixed_amount) || 0,
     persons_count: parseInt(bk.persons_count, 10) || 0,
     person_rate: parseFloat(bk.person_rate) || 0,
     notes: bk.notes,
@@ -303,7 +305,9 @@ export default function RentalsPage() {
     const personRate = parseFloat(bk.person_rate) || 0;
     if (bk.recurring && (!bk.start_date || !bk.end_date || bk.days.length === 0))
       return toast.error(t('حدد فترة التكرار وأيام الأسبوع', 'Set recurring range and weekdays'));
-    if (rate <= 0) {
+    if (bk.pricing_mode === 'fixed' && (parseFloat(bk.fixed_amount) || 0) <= 0)
+      return toast.error(t('أدخل مبلغ الحجز الثابت', 'Enter a fixed booking amount'));
+    if (bk.pricing_mode === 'person' || (bk.pricing_mode === 'hourly' && rate <= 0)) {
       // No hourly rate: person pricing must yield a positive total for every day
       // (mirrors the backend per-day check; per-day counts fall back to the shared count)
       const effectivePersons = (day) => {
@@ -345,6 +349,7 @@ export default function RentalsPage() {
     setEditForm({
       persons_count: b.persons_count != null ? String(b.persons_count) : '',
       person_rate: b.person_rate != null ? String(b.person_rate) : '',
+      fixed_amount: b.fixed_amount != null ? String(b.fixed_amount) : '',
     });
   };
 
@@ -353,11 +358,13 @@ export default function RentalsPage() {
     const persons = parseInt(editForm.persons_count, 10) || 0;
     const personRate = parseFloat(editForm.person_rate) || 0;
     const hourPart = (editBooking.hourly_rate || 0) * (editBooking.duration_hours || 1);
-    if (hourPart <= 0 && (persons <= 0 || personRate <= 0))
+    if (editBooking.pricing_mode === 'fixed' && (parseFloat(editForm.fixed_amount) || 0) <= 0)
+      return toast.error(t('أدخل مبلغ الموعد الثابت', 'Enter the fixed booking amount'));
+    if (editBooking.pricing_mode !== 'fixed' && (editBooking.pricing_mode === 'person' || hourPart <= 0) && (persons <= 0 || personRate <= 0))
       return toast.error(t('أدخل عدد الأفراد وسعر الفرد (لا يوجد سعر ساعة لهذا الحجز)', 'Enter persons count and rate (no hourly rate on this booking)'));
     setSaving(true);
     try {
-      await rentalsAPI.updateBooking(editBooking.id, { persons_count: persons, person_rate: personRate });
+      await rentalsAPI.updateBooking(editBooking.id, { persons_count: persons, person_rate: personRate, ...(editBooking.pricing_mode === 'fixed' ? { fixed_amount: parseFloat(editForm.fixed_amount) || 0 } : {}) });
       toast.success(t('تم تحديث الحجز', 'Booking updated'));
       setEditBooking(null);
       loadAll();
@@ -368,7 +375,7 @@ export default function RentalsPage() {
   const openScheduleEdit = (b) => {
     setScheduleBooking(b);
     setScheduleForm({ start_hour: b.start_hour, lane_number: b.lane_number || 1,
-      orientation: b.orientation || 'length', lane_numbers: b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5], scope: 'one' });
+      orientation: b.orientation || 'length', lane_numbers: b.lane_numbers?.length ? b.lane_numbers : (b.orientation === 'width' ? [1, 2, 3, 4, 5] : [b.lane_number || 1]), scope: 'one' });
     setScheduleConflicts([]);
   };
 
@@ -693,7 +700,7 @@ export default function RentalsPage() {
                               {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-2 py-1 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
                             </div>
                           </div>)}
-                          {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-12 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
+                          {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-12 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, lane_numbers: [lane], branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
                           {!scheduled && !rows.length && <span className="block p-2 text-center">—</span>}
                         </div>;
                       })}
@@ -767,7 +774,7 @@ export default function RentalsPage() {
                       <td className="p-3 text-slate-500">{WEEKDAY_AR[b.weekday] || b.weekday}</td>
                       <td className="p-3 font-semibold text-slate-900">{b.coach_name}</td>
                       <td className="p-3 whitespace-nowrap font-medium">{hourLabel(b.start_hour, ar)}</td>
-                      <td className="p-3"><span className="inline-block rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-800">{b.orientation === 'width' ? t(`عرض · حارات ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join('، ')}`, `Width · lanes ${(b.lane_numbers?.length ? b.lane_numbers : [1, 2, 3, 4, 5]).join(', ')}`) : b.lane_number ? t(`طول · حارة ${b.lane_number}`, `Length · lane ${b.lane_number}`) : t('غير محددة (قديم)', 'Unassigned (legacy)')}</span></td>
+                      <td className="p-3"><span className="inline-block rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-blue-800">{b.lane_number ? t(`${b.orientation === 'width' ? 'عرض' : 'طول'} · حارات ${(b.lane_numbers?.length ? b.lane_numbers : (b.orientation === 'width' ? [1, 2, 3, 4, 5] : [b.lane_number])).join('، ')}`, `${b.orientation === 'width' ? 'Width' : 'Length'} · lanes ${(b.lane_numbers?.length ? b.lane_numbers : (b.orientation === 'width' ? [1, 2, 3, 4, 5] : [b.lane_number])).join(', ')}`) : t('غير محددة (قديم)', 'Unassigned (legacy)')}</span></td>
                       <td className="p-3">{b.duration_hours}</td>
                       <td className="p-3 font-bold">
                         {(b.total_amount || 0).toLocaleString()}
@@ -991,7 +998,7 @@ export default function RentalsPage() {
               <div className="grid grid-cols-2 gap-3 rounded-md border p-3">
                 <div>
                   <Label>{t('اتجاه الحجز', 'Booking direction')}</Label>
-                  <Select value={bk.orientation} onValueChange={v => setBk(prev => ({ ...prev, orientation: v }))}>
+                  <Select value={bk.orientation} onValueChange={v => setBk(prev => ({ ...prev, orientation: v, lane_numbers: v === 'width' ? [1, 2, 3, 4, 5] : [prev.lane_number] }))}>
                     <SelectTrigger data-testid="select-booking-orientation"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="length">{t('طول الحارة', 'Lane length')}</SelectItem>
@@ -999,21 +1006,11 @@ export default function RentalsPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div>
-                  <Label>{t('الحارة', 'Lane')}</Label>
-                  <Select value={String(bk.lane_number)} onValueChange={v => setBk(prev => ({ ...prev, lane_number: Number(v) }))} disabled={bk.orientation === 'width'}>
-                    <SelectTrigger data-testid="select-booking-lane"><SelectValue /></SelectTrigger>
-                    <SelectContent>{[1, 2, 3, 4, 5].map(n => <SelectItem key={n} value={String(n)}>{t(`حارة ${n}`, `Lane ${n}`)}</SelectItem>)}</SelectContent>
-                  </Select>
+                <div className="col-span-2 space-y-2">
+                  <Label>{bk.orientation === 'width' ? t('الحارات التي يقطعها حجز العرض', 'Lanes crossed by width booking') : t('اختر حارة أو أكثر', 'Select one or more lanes')}</Label>
+                  <div className="flex flex-wrap gap-2">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" aria-pressed={bk.lane_numbers.includes(n)} className={`rounded-lg border px-3 py-2 text-sm font-medium ${bk.lane_numbers.includes(n) ? 'border-blue-600 bg-blue-600 text-white' : 'bg-white hover:border-blue-400'}`} onClick={() => setBk(prev => { const lanes = prev.lane_numbers.includes(n) ? prev.lane_numbers.filter(x => x !== n) : [...prev.lane_numbers, n].sort(); return lanes.length ? { ...prev, lane_numbers: lanes, lane_number: lanes[0] } : prev; })}>{t(`حارة ${n}`, `Lane ${n}`)}</button>)}</div>
+                  <p className="text-xs text-muted-foreground">{t('يُحفظ موعد واحد يشغل الحارات المحددة، ويُفحص التعارض في كل حارة.', 'One booking occupies the selected lanes; conflicts are checked for each lane.')}</p>
                 </div>
-                {bk.orientation === 'width' && <div className="col-span-2 space-y-1">
-                  <Label>{t('الحارات التي يقطعها حجز العرض', 'Lanes crossed by the width booking')}</Label>
-                  <div className="flex flex-wrap gap-3">{[1, 2, 3, 4, 5].map(n => <label key={n} className="flex items-center gap-1 text-sm">
-                    <input type="checkbox" checked={bk.lane_numbers.includes(n)} onChange={e => setBk(prev => ({ ...prev, lane_numbers: e.target.checked ? [...prev.lane_numbers, n].sort() : prev.lane_numbers.filter(x => x !== n) }))} />
-                    {t(`حارة ${n}`, `Lane ${n}`)}
-                  </label>)}</div>
-                  <p className="text-xs text-amber-700">{t('حدد كل الحارات المتقاطعة فعليًا. جميع الحارات محددة مبدئيًا للحماية من التعارض.', 'Select every physically intersected lane. All lanes are selected by default to prevent conflicts.')}</p>
-                </div>}
               </div>
 
               <div className="flex items-center gap-2">
@@ -1115,10 +1112,12 @@ export default function RentalsPage() {
                   <Label>{t('المدة (ساعات)', 'Duration (hrs)')}</Label>
                   <Input type="number" min="0.5" step="0.5" max="12" value={bk.duration_hours} onChange={e => setBk(prev => ({ ...prev, duration_hours: e.target.value }))} data-testid="input-booking-duration" />
                 </div>
-                <div>
-                  <Label>{t('سعر الساعة', 'Rate/hr')}</Label>
-                  <Input type="number" min="0" value={bk.hourly_rate} onChange={e => setBk(prev => ({ ...prev, hourly_rate: e.target.value }))} data-testid="input-booking-rate" />
-                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><Label>{t('طريقة التسعير', 'Pricing method')}</Label><Select value={bk.pricing_mode} onValueChange={v => setBk(prev => ({ ...prev, pricing_mode: v }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixed">{t('مبلغ ثابت لكل موعد', 'Fixed amount per booking')}</SelectItem><SelectItem value="hourly">{t('بالساعة', 'Per hour')}</SelectItem><SelectItem value="person">{t('بالطفل لكل ساعة', 'Per child per hour')}</SelectItem></SelectContent></Select></div>
+                {bk.pricing_mode === 'fixed' && <div><Label>{t('مبلغ كل موعد', 'Amount per booking')}</Label><Input type="number" min="0" value={bk.fixed_amount} onChange={e => setBk(prev => ({ ...prev, fixed_amount: e.target.value }))} /></div>}
+                {bk.pricing_mode === 'hourly' && <div><Label>{t('سعر الساعة', 'Rate/hr')}</Label><Input type="number" min="0" value={bk.hourly_rate} onChange={e => setBk(prev => ({ ...prev, hourly_rate: e.target.value }))} data-testid="input-booking-rate" /></div>}
+                {bk.pricing_mode === 'person' && <div><Label>{t('سعر الطفل / ساعة', 'Rate per child/hr')}</Label><Input type="number" min="0" value={bk.person_rate} onChange={e => setBk(prev => ({ ...prev, person_rate: e.target.value }))} data-testid="input-booking-person-rate" /></div>}
               </div>
               {bk.recurring && bk.days.length > 0 && bookingSharedHours.length === 0 && <p className="text-xs text-amber-700">{t('لا توجد ساعة مشتركة للأيام والحارات المختارة. افتح «تخصيص ساعة لكل يوم» أعلاه وحدد موعدًا لكل يوم.', 'No shared hour exists for the selected days and lanes. Set a time for each day above.')}</p>}
 
@@ -1129,7 +1128,7 @@ export default function RentalsPage() {
               <details className="rounded-md border p-3 text-sm">
                 <summary className="font-medium cursor-pointer">{t('تسعير إضافي وملاحظات (اختياري)', 'Extra pricing and notes (optional)')}{bk.person_rate || bk.notes ? ' •' : ''}</summary>
                 <div className="mt-3 space-y-3">
-                  <div><Label>{t('سعر الطفل / ساعة', 'Rate per child/hr')}</Label><Input type="number" min="0" value={bk.person_rate} onChange={e => setBk(prev => ({ ...prev, person_rate: e.target.value }))} data-testid="input-booking-person-rate" /></div>
+                  {bk.pricing_mode === 'hourly' && <div><Label>{t('سعر إضافي للطفل / ساعة', 'Extra rate per child/hr')}</Label><Input type="number" min="0" value={bk.person_rate} onChange={e => setBk(prev => ({ ...prev, person_rate: e.target.value }))} data-testid="input-booking-person-rate" /></div>}
                   <div><Label>{t('ملاحظات', 'Notes')}</Label><Textarea rows={2} value={bk.notes} onChange={e => setBk(prev => ({ ...prev, notes: e.target.value }))} /></div>
                 </div>
               </details>
@@ -1137,7 +1136,7 @@ export default function RentalsPage() {
               <div className="text-sm bg-muted/40 rounded-md p-3 space-y-1">
                 {(() => {
                   const dur = parseFloat(bk.duration_hours) || 0;
-                  const hourPart = (parseFloat(bk.hourly_rate) || 0) * dur;
+                  const hourPart = bk.pricing_mode === 'hourly' ? (parseFloat(bk.hourly_rate) || 0) * dur : 0;
                   const personRate = parseFloat(bk.person_rate) || 0;
                   const sharedPersons = parseInt(bk.persons_count, 10) || 0;
                   // Per-weekday overrides in play?
@@ -1152,7 +1151,7 @@ export default function RentalsPage() {
                           const raw = bk.day_persons[w.key];
                           const p = (raw === '' || raw == null) ? sharedPersons : (parseInt(raw, 10) || 0);
                           const dayDur = Number(bk.day_durations[w.key] ?? dur);
-                          const total = (parseFloat(bk.hourly_rate) || 0) * dayDur + p * personRate * dayDur;
+                          const total = bk.pricing_mode === 'fixed' ? (parseFloat(bk.fixed_amount) || 0) : (bk.pricing_mode === 'hourly' ? (parseFloat(bk.hourly_rate) || 0) * dayDur : 0) + p * personRate * dayDur;
                           return (
                             <div key={w.key} className="flex justify-between text-xs">
                               <span>{ar ? w.ar : w.en} ({p} {t('فرد', 'persons')})</span>
@@ -1163,7 +1162,7 @@ export default function RentalsPage() {
                       </>
                     );
                   }
-                  const personPart = sharedPersons * personRate * dur;
+                  const personPart = bk.pricing_mode === 'fixed' ? 0 : sharedPersons * personRate * dur;
                   return (
                     <>
                       {personPart > 0 && (
@@ -1174,7 +1173,7 @@ export default function RentalsPage() {
                       )}
                       <div className="flex justify-between">
                         <span>{t('إجمالي كل حجز:', 'Total per booking:')}</span>
-                        <span className="font-bold">{(hourPart + personPart).toLocaleString()} {t('ريال', 'SAR')}</span>
+                        <span className="font-bold">{(bk.pricing_mode === 'fixed' ? (parseFloat(bk.fixed_amount) || 0) : hourPart + personPart).toLocaleString()} {t('ريال', 'SAR')}</span>
                       </div>
                     </>
                   );
@@ -1225,18 +1224,15 @@ export default function RentalsPage() {
                 </Select>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div><Label>{t('الاتجاه', 'Direction')}</Label><Select value={scheduleForm.orientation} onValueChange={v => { setScheduleForm(p => ({ ...p, orientation: v })); setScheduleConflicts([]); }}>
+                <div><Label>{t('الاتجاه', 'Direction')}</Label><Select value={scheduleForm.orientation} onValueChange={v => { setScheduleForm(p => ({ ...p, orientation: v, lane_numbers: v === 'width' ? [1, 2, 3, 4, 5] : [p.lane_number] })); setScheduleConflicts([]); }}>
                   <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
                     <SelectItem value="length">{t('طول', 'Length')}</SelectItem><SelectItem value="width">{t('عرض', 'Width')}</SelectItem>
                   </SelectContent>
                 </Select></div>
-                <div><Label>{t('الحارة', 'Lane')}</Label><Select value={String(scheduleForm.lane_number)} onValueChange={v => { setScheduleForm(p => ({ ...p, lane_number: Number(v) })); setScheduleConflicts([]); }} disabled={scheduleForm.orientation === 'width'}>
-                  <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[1, 2, 3, 4, 5].map(n => <SelectItem key={n} value={String(n)}>{t(`حارة ${n}`, `Lane ${n}`)}</SelectItem>)}</SelectContent>
-                </Select></div>
               </div>
-              {scheduleForm.orientation === 'width' && <div><Label>{t('الحارات المتقاطعة', 'Crossed lanes')}</Label><div className="flex gap-3 flex-wrap">
-                {[1, 2, 3, 4, 5].map(n => <label key={n} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={scheduleForm.lane_numbers.includes(n)} onChange={e => { setScheduleForm(p => ({ ...p, lane_numbers: e.target.checked ? [...p.lane_numbers, n].sort() : p.lane_numbers.filter(x => x !== n) })); setScheduleConflicts([]); }} />{n}</label>)}
-              </div></div>}
+              <div><Label>{t('الحارات المختارة', 'Selected lanes')}</Label><div className="flex gap-2 flex-wrap">
+                {[1, 2, 3, 4, 5].map(n => <button key={n} type="button" aria-pressed={scheduleForm.lane_numbers.includes(n)} className={`rounded-lg border px-3 py-2 text-sm ${scheduleForm.lane_numbers.includes(n) ? 'border-blue-600 bg-blue-600 text-white' : ''}`} onClick={() => { setScheduleForm(p => { const lanes = p.lane_numbers.includes(n) ? p.lane_numbers.filter(x => x !== n) : [...p.lane_numbers, n].sort(); return lanes.length ? { ...p, lane_numbers: lanes, lane_number: lanes[0] } : p; }); setScheduleConflicts([]); }}>{t(`حارة ${n}`, `Lane ${n}`)}</button>)}
+              </div></div>
               {scheduleBooking.recurring_group_id && <div><Label>{t('نطاق التعديل', 'Change scope')}</Label><Select value={scheduleForm.scope} onValueChange={v => setScheduleForm(p => ({ ...p, scope: v }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
                   <SelectItem value="one">{t('هذا الموعد فقط', 'This booking only')}</SelectItem>
@@ -1252,7 +1248,7 @@ export default function RentalsPage() {
         {/* ===== Edit booking persons dialog ===== */}
         <Dialog open={!!editBooking} onOpenChange={(o) => { if (!o) setEditBooking(null); }}>
           <DialogContent className="max-w-sm" dir={ar ? 'rtl' : 'ltr'}>
-            <DialogHeader><DialogTitle>{t('تعديل عدد الأفراد', 'Edit persons count')}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{t('تعديل العدد والسعر', 'Edit count and price')}</DialogTitle></DialogHeader>
             {editBooking && (
               <div className="space-y-3">
                 <div className="text-xs text-muted-foreground bg-muted/40 rounded-md p-2">
@@ -1278,10 +1274,12 @@ export default function RentalsPage() {
                     />
                   </div>
                 </div>
+                {editBooking.pricing_mode === 'fixed' && <div><Label>{t('مبلغ الموعد الثابت', 'Fixed booking amount')}</Label><Input type="number" min="0" value={editForm.fixed_amount} onChange={e => setEditForm(p => ({ ...p, fixed_amount: e.target.value }))} /></div>}
                 {(() => {
                   const dur = editBooking.duration_hours || 1;
-                  const hourPart = (editBooking.hourly_rate || 0) * dur;
-                  const personPart = (parseInt(editForm.persons_count, 10) || 0) * (parseFloat(editForm.person_rate) || 0) * dur;
+                  const hourPart = editBooking.pricing_mode === 'fixed' || editBooking.pricing_mode === 'person' ? 0 : (editBooking.hourly_rate || 0) * dur;
+                  const personPart = editBooking.pricing_mode === 'fixed' ? 0 : (parseInt(editForm.persons_count, 10) || 0) * (parseFloat(editForm.person_rate) || 0) * dur;
+                  const nextTotal = editBooking.pricing_mode === 'fixed' ? (parseFloat(editForm.fixed_amount) || 0) : hourPart + personPart;
                   return (
                     <div className="text-sm bg-muted/40 rounded-md p-3 space-y-1">
                       <div className="flex justify-between text-xs text-muted-foreground">
@@ -1290,9 +1288,9 @@ export default function RentalsPage() {
                       </div>
                       <div className="flex justify-between">
                         <span>{t('الإجمالي الجديد:', 'New total:')}</span>
-                        <span className="font-bold">{(hourPart + personPart).toLocaleString()} {t('ريال', 'SAR')}</span>
+                        <span className="font-bold">{nextTotal.toLocaleString()} {t('ريال', 'SAR')}</span>
                       </div>
-                      {(hourPart + personPart) !== (editBooking.total_amount || 0) && (
+                      {nextTotal !== (editBooking.total_amount || 0) && (
                         <div className="text-[11px] text-muted-foreground">
                           {t(`الإجمالي الحالي: ${(editBooking.total_amount || 0).toLocaleString()}`, `Current total: ${(editBooking.total_amount || 0).toLocaleString()}`)}
                         </div>
