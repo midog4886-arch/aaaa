@@ -90,6 +90,9 @@ export default function RentalsPage() {
   const displayHours = (lane, weekday) => configuredHours(lane, weekday) || DEFAULT_SLOT_HOURS;
   const boardHours = [...new Set([...visibleLanes.flatMap(lane => displayHours(lane, boardWeekday)), ...dayBookings.map(b => Number(b.start_hour))])].filter(Number.isInteger).sort((a, b) => a - b);
   const [coaches, setCoaches] = useState([]);
+  const [detailCoach, setDetailCoach] = useState(null);
+  const [coachBookings, setCoachBookings] = useState([]);
+  const [coachBookingsLoading, setCoachBookingsLoading] = useState(false);
   const [bookings, setBookings] = useState([]);
   const [bookingLoadError, setBookingLoadError] = useState(false);
   const [payments, setPayments] = useState([]);
@@ -413,6 +416,20 @@ export default function RentalsPage() {
     setShowCoach(true);
   };
 
+  const openCoachDetails = async (coach) => {
+    setDetailCoach(coach);
+    setCoachBookings([]);
+    setCoachBookingsLoading(true);
+    try {
+      const res = await rentalsAPI.getBookings({ coach_id: coach.id, ...(activeBranchId ? { branch_filter: activeBranchId } : {}) });
+      setCoachBookings(res.data || []);
+    } catch (e) {
+      toast.error(t('تعذر تحميل حجوزات المدرب', 'Could not load coach bookings'));
+    } finally {
+      setCoachBookingsLoading(false);
+    }
+  };
+
   const submitCoach = async () => {
     if (!coachForm.name.trim()) return toast.error(t('اسم المدرب مطلوب', 'Coach name is required'));
     setSaving(true);
@@ -655,25 +672,25 @@ export default function RentalsPage() {
                 <span className="text-muted-foreground self-center">{t('الحجوزات القديمة تظل ظاهرة.', 'Existing bookings remain visible.')}</span>
               </div>}
               <div className="overflow-x-auto">
-                <div className={`text-xs ${boardLane === 'all' ? 'min-w-[800px]' : 'min-w-[420px]'}`}>
-                  <div className="grid gap-1 mb-1" style={{ gridTemplateColumns: `70px repeat(${visibleLanes.length}, minmax(130px, 1fr))` }}>
-                    <div className="rounded bg-muted/50 p-2 text-center">{t('الوقت', 'Time')}</div>
-                    {visibleLanes.map(lane => <div key={lane} className="rounded bg-blue-50 p-2 text-center font-semibold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>)}
+                <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1100px]' : 'min-w-[420px]'}`}>
+                  <div className="grid gap-1 mb-1" style={{ gridTemplateColumns: `90px repeat(${visibleLanes.length}, minmax(190px, 1fr))` }}>
+                    <div className="rounded bg-muted/50 p-2 text-center font-semibold">{t('الوقت', 'Time')}</div>
+                    {visibleLanes.map(lane => <div key={lane} className="rounded bg-blue-50 p-2 text-center font-bold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>)}
                   </div>
                   <div className="max-h-[650px] overflow-y-auto">
-                    {boardHours.map(hour => <div key={hour} className="grid gap-1 mb-1" style={{ gridTemplateColumns: `70px repeat(${visibleLanes.length}, minmax(130px, 1fr))` }}>
-                      <div className="rounded bg-muted/30 p-2 text-center font-medium" dir="ltr">{hourLabel(hour, ar)}</div>
+                    {boardHours.map(hour => <div key={hour} className="grid gap-1 mb-1" style={{ gridTemplateColumns: `90px repeat(${visibleLanes.length}, minmax(190px, 1fr))` }}>
+                      <div className="rounded bg-muted/30 p-2 text-center font-semibold" dir="ltr">{hourLabel(hour, ar)}</div>
                       {visibleLanes.map(lane => {
                         const rows = dayBookings.filter(b => Number(b.start_hour) === hour && bookingUsesLane(b, lane));
                         const scheduled = displayHours(lane, boardWeekday).includes(hour);
-                        return <div key={lane} className={`min-h-16 rounded border p-1 ${scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}>
-                          {rows.map(b => <div key={b.id} className={`rounded border p-2 ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={b.notes || ''}>
-                            <div className="font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
-                            <div className="font-medium">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
+                        return <div key={lane} className={`min-h-20 rounded border p-1.5 ${scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}>
+                          {rows.map(b => <div key={b.id} className={`rounded border p-2.5 leading-relaxed ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={b.notes || ''}>
+                            <div className="text-base font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
+                            <div className="font-semibold">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
                             <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
                             <div className="mt-1 flex flex-wrap gap-1">
-                              <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
-                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
+                              <button type="button" className="rounded border border-current/20 px-2 py-1 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
+                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-2 py-1 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
                             </div>
                           </div>)}
                           {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-12 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
@@ -793,51 +810,30 @@ export default function RentalsPage() {
           </TabsContent>
 
           <TabsContent value="coaches">
-            <Card><CardContent className="p-0 overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50"><tr>
-                  <th className="text-right p-3">{t('الاسم', 'Name')}</th>
-                  <th className="text-right p-3">{t('الجوال', 'Phone')}</th>
-                  <th className="text-right p-3">{t('النشاط', 'Activity')}</th>
-                  <th className="text-right p-3">{t('سعر الساعة', 'Rate/hr')}</th>
-                  <th className="text-right p-3">{t('الساعات', 'Hours')}</th>
-                  <th className="text-right p-3">{t('الإجمالي', 'Total')}</th>
-                  <th className="text-right p-3">{t('غير مدفوع', 'Unpaid')}</th>
-                  <th className="text-right p-3">{t('إجراءات', 'Actions')}</th>
-                </tr></thead>
-                <tbody>
-                  {coaches.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">{t('لا يوجد مدربون بعد', 'No coaches yet')}</td></tr>}
-                  {coaches.map(c => (
-                    <tr key={c.id} className="border-t hover:bg-muted/30">
-                      <td className="p-3 font-medium">{c.name}</td>
-                      <td className="p-3 font-mono text-xs" dir="ltr">{c.phone}</td>
-                      <td className="p-3">{c.activity}</td>
-                      <td className="p-3">{(c.hourly_rate || 0).toLocaleString()}</td>
-                      <td className="p-3">{c.total_hours || 0}</td>
-                      <td className="p-3 font-bold">{(c.total_amount || 0).toLocaleString()}</td>
-                      <td className="p-3">
-                        {(c.unpaid_amount || 0) > 0
-                          ? <Badge variant="outline" className="bg-amber-50 text-amber-700">{c.unpaid_amount.toLocaleString()}</Badge>
-                          : <Badge variant="outline" className="bg-green-50 text-green-700">0</Badge>}
-                      </td>
-                      <td className="p-3">
-                        <div className="flex gap-1">
-                          {(c.unpaid_amount || 0) > 0 && (
-                            <Button size="sm" variant="outline" onClick={() => openPaymentDialog(c.id)} data-testid={`button-collect-${c.id}`}>
-                              <Wallet className="w-4 h-4 ml-1" />{t('تحصيل', 'Collect')}
-                            </Button>
-                          )}
-                          <Button size="sm" variant="ghost" onClick={() => openCoachDialog(c)}>{t('تعديل', 'Edit')}</Button>
-                          {isAdmin && (
-                            <Button size="sm" variant="ghost" onClick={() => deleteCoach(c)}><Trash2 className="w-4 h-4 text-red-600" /></Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </CardContent></Card>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div><h2 className="text-lg font-bold">{t('المدربون الخارجيون', 'External coaches')}</h2><p className="text-sm text-muted-foreground">{t('افتح بطاقة المدرب لعرض حجوزاته وتفاصيله.', 'Open a coach card to view bookings and details.')}</p></div>
+              <Button onClick={() => openCoachDialog()}><Plus className="w-4 h-4 ml-1" />{t('إضافة مدرب', 'Add coach')}</Button>
+            </div>
+            {coaches.length === 0 && <Card><CardContent className="p-8 text-center text-muted-foreground">{t('لا يوجد مدربون بعد', 'No coaches yet')}</CardContent></Card>}
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {coaches.map(c => <Card key={c.id} className="border-slate-200 shadow-sm hover:shadow-md transition-shadow"><CardContent className="p-4 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div><h3 className="text-lg font-bold">{c.name}</h3><p className="text-sm text-muted-foreground">{c.activity || t('نشاط غير محدد', 'Activity not set')}</p><p className="text-sm" dir="ltr">{c.phone || '—'}</p></div>
+                  <div className="rounded-full bg-purple-50 p-3 text-purple-600"><Users className="w-5 h-5" /></div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center text-sm">
+                  <div className="rounded-lg bg-slate-50 p-2"><strong className="block text-base">{c.bookings_count || 0}</strong>{t('حجوزات', 'Bookings')}</div>
+                  <div className="rounded-lg bg-slate-50 p-2"><strong className="block text-base">{c.total_hours || 0}</strong>{t('ساعات', 'Hours')}</div>
+                  <div className="rounded-lg bg-amber-50 p-2"><strong className="block text-base text-amber-700">{(c.unpaid_amount || 0).toLocaleString()}</strong>{t('غير مدفوع', 'Unpaid')}</div>
+                </div>
+                <div className="flex flex-wrap gap-2 border-t pt-3">
+                  <Button size="sm" onClick={() => openCoachDetails(c)}>{t('الحجوزات والتفاصيل', 'Bookings and details')}</Button>
+                  <Button size="sm" variant="outline" onClick={() => openCoachDialog(c)}>{t('تعديل', 'Edit')}</Button>
+                  {(c.unpaid_amount || 0) > 0 && <Button size="sm" variant="outline" onClick={() => openPaymentDialog(c.id)} data-testid={`button-collect-${c.id}`}><Wallet className="w-4 h-4 ml-1" />{t('تحصيل', 'Collect')}</Button>}
+                  {isAdmin && <Button size="sm" variant="ghost" onClick={() => deleteCoach(c)} aria-label={t('حذف المدرب', 'Delete coach')}><Trash2 className="w-4 h-4 text-red-600" /></Button>}
+                </div>
+              </CardContent></Card>)}
+            </div>
           </TabsContent>
 
           <TabsContent value="payments">
@@ -1312,6 +1308,35 @@ export default function RentalsPage() {
                 {saving && <Loader2 className="w-4 h-4 animate-spin ml-1" />}{t('حفظ', 'Save')}
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!detailCoach} onOpenChange={open => { if (!open) setDetailCoach(null); }}>
+          <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" dir={ar ? 'rtl' : 'ltr'}>
+            <DialogHeader><DialogTitle>{detailCoach?.name} · {t('الحجوزات والتفاصيل', 'Bookings and details')}</DialogTitle></DialogHeader>
+            {detailCoach && <div className="space-y-4">
+              <div className="grid gap-2 sm:grid-cols-2 text-sm">
+                <div><span className="text-muted-foreground">{t('الجوال', 'Phone')}: </span><strong dir="ltr">{detailCoach.phone || '—'}</strong></div>
+                <div><span className="text-muted-foreground">{t('النشاط', 'Activity')}: </span><strong>{detailCoach.activity || '—'}</strong></div>
+                <div><span className="text-muted-foreground">{t('الفرع', 'Branch')}: </span><strong>{branchName(detailCoach.branch_id) || '—'}</strong></div>
+                <div><span className="text-muted-foreground">{t('سعر الساعة', 'Rate/hr')}: </span><strong>{(detailCoach.hourly_rate || 0).toLocaleString()}</strong></div>
+                {detailCoach.notes && <div className="sm:col-span-2"><span className="text-muted-foreground">{t('ملاحظات', 'Notes')}: </span>{detailCoach.notes}</div>}
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-center text-sm">
+                <div className="rounded-lg bg-slate-50 p-3"><strong className="block text-lg">{detailCoach.bookings_count || 0}</strong>{t('حجوزات', 'Bookings')}</div>
+                <div className="rounded-lg bg-slate-50 p-3"><strong className="block text-lg">{detailCoach.total_hours || 0}</strong>{t('ساعات', 'Hours')}</div>
+                <div className="rounded-lg bg-green-50 p-3"><strong className="block text-lg">{(detailCoach.total_amount || 0).toLocaleString()}</strong>{t('الإجمالي', 'Total')}</div>
+                <div className="rounded-lg bg-amber-50 p-3"><strong className="block text-lg">{(detailCoach.unpaid_amount || 0).toLocaleString()}</strong>{t('غير مدفوع', 'Unpaid')}</div>
+              </div>
+              <div className="flex items-center justify-between gap-2"><h3 className="font-bold">{t('حجوزات المدرب', 'Coach bookings')}</h3><Button size="sm" variant="outline" onClick={() => { setDetailCoach(null); openCoachDialog(detailCoach); }}>{t('تعديل المدرب', 'Edit coach')}</Button></div>
+              {coachBookingsLoading ? <p className="p-4 text-center text-muted-foreground">{t('جارٍ تحميل الحجوزات...', 'Loading bookings...')}</p> : coachBookings.length === 0 ? <p className="p-4 text-center text-muted-foreground">{t('لا توجد حجوزات مسجلة لهذا المدرب', 'No bookings for this coach')}</p> :
+                <div className="max-h-80 space-y-2 overflow-y-auto">
+                  {coachBookings.map(b => <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                    <div><strong>{b.date}</strong> · {hourLabel(b.start_hour, ar)} · {t(`حارة ${b.lane_number || '—'}`, `Lane ${b.lane_number || '—'}`)}<div className="text-muted-foreground">{branchName(b.branch_id)} · {b.duration_hours || 1} {t('ساعة', 'hours')} · {b.persons_count || 0} {t('أطفال', 'children')}</div></div>
+                    <div className="flex items-center gap-2"><Badge variant="outline">{b.status === 'cancelled' ? t('ملغي', 'Cancelled') : b.payment_status === 'paid' ? t('مدفوع', 'Paid') : t('غير مدفوع', 'Unpaid')}</Badge><strong>{(b.total_amount || 0).toLocaleString()}</strong></div>
+                  </div>)}
+                </div>}
+            </div>}
           </DialogContent>
         </Dialog>
 
