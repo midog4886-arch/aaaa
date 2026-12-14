@@ -68,12 +68,26 @@ export default function RentalsPage() {
   const [tab, setTab] = useState('bookings');
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
+  const [boardStartHour, setBoardStartHour] = useState(() => {
+    const raw = localStorage.getItem('rentals_board_start_hour');
+    const saved = Number(raw);
+    return raw !== null && Number.isInteger(saved) && saved >= 0 && saved < 24 ? saved : 8;
+  });
+  const [boardEndHour, setBoardEndHour] = useState(() => {
+    const raw = localStorage.getItem('rentals_board_end_hour');
+    const saved = Number(raw);
+    return raw !== null && Number.isInteger(saved) && saved > boardStartHour && saved <= 24 ? saved : Math.max(22, boardStartHour + 1);
+  });
   const [boardBranchChoice, setBoardBranchChoice] = useState('');
   const boardBranchId = activeBranchId || boardBranchChoice;
   const [weeklyBookings, setWeeklyBookings] = useState([]);
   const dayBookings = weeklyBookings.filter(b => b.date === boardDate && b.status !== 'cancelled');
-  const firstBoardHour = Math.max(0, Math.min(8, ...dayBookings.map(b => Number(b.start_hour) || 0)));
-  const lastBoardHour = Math.min(24, Math.max(22, ...dayBookings.map(b => Math.ceil((Number(b.start_hour) || 0) + (Number(b.duration_hours) || 1)))));
+  const firstBoardHour = Math.max(0, Math.min(boardStartHour, ...dayBookings.map(b => Number(b.start_hour) || 0)));
+  const lastBoardHour = Math.min(24, Math.max(boardEndHour, firstBoardHour + 1, ...dayBookings.map(b => Math.ceil((Number(b.start_hour) || 0) + (Number(b.duration_hours) || 1)))));
+  useEffect(() => {
+    localStorage.setItem('rentals_board_start_hour', String(boardStartHour));
+    localStorage.setItem('rentals_board_end_hour', String(boardEndHour));
+  }, [boardStartHour, boardEndHour]);
   const [coaches, setCoaches] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -562,6 +576,26 @@ export default function RentalsPage() {
                   </button>;
                 })}
               </div>
+              <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/20 p-2 text-xs">
+                <div className="ml-2 font-semibold self-center">{t('الساعات الظاهرة', 'Visible hours')}</div>
+                <div>
+                  <Label className="text-xs">{t('من', 'From')}</Label>
+                  <Select value={String(boardStartHour)} onValueChange={value => setBoardStartHour(Math.min(Number(value), boardEndHour - 1))}>
+                    <SelectTrigger className="w-28 h-8"><SelectValue /></SelectTrigger>
+                    <SelectContent>{Array.from({ length: boardEndHour }, (_, hour) => <SelectItem key={hour} value={String(hour)}>{hourLabel(hour, ar)}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label className="text-xs">{t('إلى', 'To')}</Label>
+                  <Select value={String(boardEndHour)} onValueChange={value => setBoardEndHour(Math.max(Number(value), boardStartHour + 1))}>
+                    <SelectTrigger className="w-28 h-8"><SelectValue /></SelectTrigger>
+                    <SelectContent>{Array.from({ length: 24 - boardStartHour }, (_, index) => boardStartHour + index + 1).map(hour => <SelectItem key={hour} value={String(hour)}>{hourLabel(hour, ar)}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>
+                <Button type="button" variant="outline" size="sm" disabled={boardEndHour >= 24} onClick={() => setBoardEndHour(hour => Math.min(24, hour + 1))}>{t('+ إضافة ساعة', '+ Add hour')}</Button>
+                <Button type="button" variant="outline" size="sm" disabled={boardEndHour <= boardStartHour + 1} onClick={() => setBoardEndHour(hour => Math.max(boardStartHour + 1, hour - 1))}>{t('− إخفاء ساعة', '− Hide hour')}</Button>
+                <span className="text-muted-foreground self-center">{t('ساعات الحجوزات تظل ظاهرة، والإخفاء لا يحذف أي حجز.', 'Booked hours remain visible. Hiding an hour does not delete a booking.')}</span>
+              </div>
               <div className="overflow-x-auto">
                 <div className="min-w-[800px] text-xs">
                   <div className="grid grid-cols-[70px_repeat(5,minmax(130px,1fr))] gap-1 mb-1">
@@ -953,7 +987,10 @@ export default function RentalsPage() {
                     </div>
                   </div>
                   {bk.days.length > 0 && (
-                    <div className="border rounded-md p-3 bg-blue-50/50 space-y-2">
+                    <details className="rounded-md border bg-blue-50/30 p-3 text-sm">
+                      <summary className="font-medium cursor-pointer">{t('تخصيص ساعة أو عدد أطفال لكل يوم (اختياري)', 'Set a different time or child count per day (optional)')}</summary>
+                      <p className="mt-2 text-xs text-muted-foreground">{t('اترك الحقول فارغة لاستخدام الوقت والعدد الموحدين بالأسفل.', 'Leave fields empty to use the shared time and count below.')}</p>
+                    <div className="mt-3 rounded-md border p-3 bg-blue-50/50 space-y-2">
                       <Label>{t('مواعيد كل يوم (اتركها فارغة لاستخدام الموعد الموحد)', 'Time per weekday (leave empty to use shared time)')}</Label>
                       {WEEKDAYS.filter(w => bk.days.includes(w.key)).map(w => <div key={w.key} className="grid grid-cols-3 gap-2 items-center text-sm">
                         <span>{ar ? w.ar : w.en}</span>
@@ -967,9 +1004,7 @@ export default function RentalsPage() {
                         <Input type="number" min="0.5" max="12" step="0.5" placeholder={t('المدة الموحدة', 'Shared duration')} value={bk.day_durations[w.key] ?? ''} onChange={e => setBk(prev => ({ ...prev, day_durations: { ...prev.day_durations, [w.key]: e.target.value === '' ? undefined : Number(e.target.value) } }))} />
                       </div>)}
                     </div>
-                  )}
-                  {bk.days.length > 0 && (
-                    <div className="border rounded-md p-3 bg-muted/20">
+                    <div className="mt-3 rounded-md border p-3 bg-muted/20">
                       <Label className="text-xs">{t('عدد الأفراد لكل يوم (اختياري)', 'Persons per weekday (optional)')}</Label>
                       <p className="text-[11px] text-muted-foreground mb-2">
                         {t('اتركه فارغاً لاستخدام العدد الموحد بالأسفل', 'Leave empty to use the shared count below')}
@@ -989,6 +1024,7 @@ export default function RentalsPage() {
                         ))}
                       </div>
                     </div>
+                    </details>
                   )}
                 </>
               )}
@@ -1015,16 +1051,17 @@ export default function RentalsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label>{t('عدد الأفراد (اختياري)', 'Persons (optional)')}</Label>
-                  <Input type="number" min="0" step="1" value={bk.persons_count} onChange={e => setBk(prev => ({ ...prev, persons_count: e.target.value }))} data-testid="input-booking-persons" />
-                </div>
-                <div>
-                  <Label>{t('سعر الفرد / ساعة', 'Rate per person/hr')}</Label>
-                  <Input type="number" min="0" value={bk.person_rate} onChange={e => setBk(prev => ({ ...prev, person_rate: e.target.value }))} data-testid="input-booking-person-rate" />
-                </div>
+              <div>
+                <Label>{t('عدد الأطفال في الحجز (اختياري)', 'Children in this booking (optional)')}</Label>
+                <Input type="number" min="0" step="1" value={bk.persons_count} onChange={e => setBk(prev => ({ ...prev, persons_count: e.target.value }))} data-testid="input-booking-persons" />
               </div>
+              <details className="rounded-md border p-3 text-sm">
+                <summary className="font-medium cursor-pointer">{t('تسعير إضافي وملاحظات (اختياري)', 'Extra pricing and notes (optional)')}{bk.person_rate || bk.notes ? ' •' : ''}</summary>
+                <div className="mt-3 space-y-3">
+                  <div><Label>{t('سعر الطفل / ساعة', 'Rate per child/hr')}</Label><Input type="number" min="0" value={bk.person_rate} onChange={e => setBk(prev => ({ ...prev, person_rate: e.target.value }))} data-testid="input-booking-person-rate" /></div>
+                  <div><Label>{t('ملاحظات', 'Notes')}</Label><Textarea rows={2} value={bk.notes} onChange={e => setBk(prev => ({ ...prev, notes: e.target.value }))} /></div>
+                </div>
+              </details>
 
               <div className="text-sm bg-muted/40 rounded-md p-3 space-y-1">
                 {(() => {
@@ -1071,11 +1108,6 @@ export default function RentalsPage() {
                     </>
                   );
                 })()}
-              </div>
-
-              <div>
-                <Label>{t('ملاحظات', 'Notes')}</Label>
-                <Textarea rows={2} value={bk.notes} onChange={e => setBk(prev => ({ ...prev, notes: e.target.value }))} />
               </div>
 
               {conflicts && (
