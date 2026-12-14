@@ -854,6 +854,8 @@ export const paymentVouchersAPI = {
 };
 
 export const rentalsAPI = {
+    getLaneSlots: (params = {}) => axios.get(`${API}/rentals/lane-slots`, { params }),
+    updateLaneSlots: (data) => axios.put(`${API}/rentals/lane-slots`, data),
   getCoaches: (params = {}) => axios.get(`${API}/rentals/coaches`, { params }),
   createCoach: (data) => axios.post(`${API}/rentals/coaches`, data),
   updateCoach: (id, data) => axios.put(`${API}/rentals/coaches/${id}`, data),

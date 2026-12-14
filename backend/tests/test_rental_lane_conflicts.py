@@ -21,6 +21,7 @@ def test_length_lanes_can_share_an_hour_but_width_cannot(monkeypatch):
             "start_hour": 17, "duration_hours": 1, "lane_number": 1,
             "orientation": "length", "coach_name": "A",
         }]),
+        rental_lane_slots=_Rows([]),
         levels=_Rows([]),
     ))
     check = lambda lane, direction: asyncio.run(rentals._find_conflicts("branch", "2026-12-14", 17, 1, lane, direction))
@@ -32,6 +33,7 @@ def test_length_lanes_can_share_an_hour_but_width_cannot(monkeypatch):
 def test_legacy_booking_blocks_all_lanes(monkeypatch):
     monkeypatch.setattr(rentals, "db", SimpleNamespace(
         rental_bookings=_Rows([{"start_hour": 17, "duration_hours": 1}]),
+        rental_lane_slots=_Rows([]),
         levels=_Rows([]),
     ))
     assert asyncio.run(rentals._find_conflicts("branch", "2026-12-14", 17, 1, 5, "length"))
@@ -43,10 +45,21 @@ def test_width_booking_only_blocks_selected_crossed_lanes(monkeypatch):
             "start_hour": 17, "duration_hours": 1, "lane_number": 1,
             "orientation": "width", "lane_numbers": [1, 2],
         }]),
+        rental_lane_slots=_Rows([]),
         levels=_Rows([]),
     ))
     assert asyncio.run(rentals._find_conflicts("branch", "2026-12-14", 17, 1, 2, "length"))
     assert not asyncio.run(rentals._find_conflicts("branch", "2026-12-14", 17, 1, 3, "length"))
+
+
+def test_configured_lane_hours_reject_unselected_start(monkeypatch):
+    monkeypatch.setattr(rentals, "db", SimpleNamespace(
+        rental_bookings=_Rows([]),
+        rental_lane_slots=_Rows([{"lane_number": 2, "hours": [9, 17]}]),
+        levels=_Rows([]),
+    ))
+    conflicts = asyncio.run(rentals._find_conflicts("branch", "2026-12-14", 18, 1, 2, "length"))
+    assert any(item["type"] == "lane_hours" for item in conflicts)
 
 
 def test_recurring_dates_include_only_selected_weekdays():

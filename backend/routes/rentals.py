@@ -111,6 +111,13 @@ class ScheduleChange(BaseModel):
     scope: str = "one"  # one / future
 
 
+class LaneSlotsUpdate(BaseModel):
+    branch_id: Optional[str] = None
+    lane_number: int
+    weekday: str
+    hours: List[int]
+
+
 def _booking_total(hourly_rate: float, duration_hours: float, persons_count: int, person_rate: float) -> float:
     return round((hourly_rate * duration_hours) + (persons_count * person_rate * duration_hours), 2)
 
@@ -175,6 +182,17 @@ async def _find_conflicts(branch_id: str, date: str, start_hour: int, duration_h
             })
 
     weekday = _weekday_of(date)
+    occupied_lanes = sorted(_occupied_lanes(lane_number, orientation, lane_numbers))
+    configured_slots = await db.rental_lane_slots.find(
+        {"branch_id": branch_id, "weekday": weekday, "lane_number": {"$in": occupied_lanes}},
+        {"_id": 0, "lane_number": 1, "hours": 1},
+    ).to_list(5)
+    for slot in configured_slots:
+        if start_hour not in slot.get("hours", []):
+            conflicts.append({
+                "type": "lane_hours", "date": date,
+                "description": f"الساعة {start_hour}:00 غير محددة للحارة {slot['lane_number']} يوم {WEEKDAY_AR.get(weekday, weekday)}",
+            })
     levels = await db.levels.find(
         {"branch_id": branch_id, "is_active": {"$ne": False}},
         {"_id": 0, "name": 1, "time_slot": 1, "days": 1},
@@ -368,6 +386,32 @@ async def delete_rental_coach(coach_id: str, current_user: dict = Depends(get_cu
 
 
 # ============ BOOKINGS ============
+
+@router.get("/lane-slots")
+async def list_lane_slots(branch_filter: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+    await require_permission(current_user, "rentals")
+    effective_branch = resolve_branch_filter(current_user, branch_filter)
+    if not effective_branch:
+        return []
+    return await db.rental_lane_slots.find({"branch_id": effective_branch}, {"_id": 0}).to_list(35)
+
+
+@router.put("/lane-slots")
+async def update_lane_slots(data: LaneSlotsUpdate, current_user: dict = Depends(get_current_user)):
+    await require_permission(current_user, "rentals")
+    branch_id = _effective_branch_for_create(current_user, data.branch_id)
+    if not branch_id or data.lane_number not in range(1, 6) or data.weekday not in WEEKDAYS:
+        raise HTTPException(status_code=400, detail="اختر الفرع والحارة واليوم")
+    if not data.hours or any(not isinstance(hour, int) or hour not in range(24) for hour in data.hours):
+        raise HTTPException(status_code=400, detail="اختر ساعة واحدة صحيحة على الأقل")
+    hours = sorted(set(data.hours))
+    key = f"{branch_id}:{data.lane_number}:{data.weekday}"
+    await db.rental_lane_slots.update_one(
+        {"_id": key},
+        {"$set": {"branch_id": branch_id, "lane_number": data.lane_number, "weekday": data.weekday, "hours": hours}},
+        upsert=True,
+    )
+    return {"branch_id": branch_id, "lane_number": data.lane_number, "weekday": data.weekday, "hours": hours}
 
 @router.get("/bookings")
 async def list_bookings(
