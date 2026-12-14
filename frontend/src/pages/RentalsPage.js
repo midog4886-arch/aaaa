@@ -36,9 +36,11 @@ const PAYMENT_METHODS = [
 
 const hourLabel = (h, ar = true) => {
   if (h === null || h === undefined) return '';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  const suffix = h < 12 ? (ar ? 'ص' : 'AM') : (ar ? 'م' : 'PM');
-  return `${h12}:00 ${suffix}`;
+  const hour = Math.floor(Number(h));
+  const minute = Math.round((Number(h) - hour) * 60);
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const suffix = hour < 12 ? (ar ? 'ص' : 'AM') : (ar ? 'م' : 'PM');
+  return `${h12}:${String(minute).padStart(2, '0')} ${suffix}`;
 };
 
 const localDateStr = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -65,9 +67,13 @@ export default function RentalsPage() {
 
   const [tab, setTab] = useState('bookings');
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
+  const [boardDate, setBoardDate] = useState(todayStr);
   const [boardBranchChoice, setBoardBranchChoice] = useState('');
   const boardBranchId = activeBranchId || boardBranchChoice;
   const [weeklyBookings, setWeeklyBookings] = useState([]);
+  const dayBookings = weeklyBookings.filter(b => b.date === boardDate && b.status !== 'cancelled');
+  const firstBoardHour = Math.max(0, Math.min(8, ...dayBookings.map(b => Number(b.start_hour) || 0)));
+  const lastBoardHour = Math.min(24, Math.max(22, ...dayBookings.map(b => Math.ceil((Number(b.start_hour) || 0) + (Number(b.duration_hours) || 1)))));
   const [coaches, setCoaches] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -532,41 +538,49 @@ export default function RentalsPage() {
             <Card className="mb-4"><CardContent className="p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-bold">{t('جدول الحارات الأسبوعي', 'Weekly lane board')}</h2>
-                  <p className="text-xs text-muted-foreground">{t('حجز العرض يشغل الحارات الخمس. الحجوزات القديمة دون حارة محددة تظهر في كل الحارات احترازيًا.', 'Width bookings use all five lanes. Legacy bookings without a lane appear on all lanes for safety.')}</p>
+                  <h2 className="font-bold">{t('جدول الحارات اليومي', 'Daily lane timetable')}</h2>
+                  <p className="text-xs text-muted-foreground">{t('كل عمود حارة، وكل حجز يظهر في ساعته مع اسم المدرب. حجز العرض يظهر في الحارات التي يشغلها.', 'Each column is a lane and every booking appears at its scheduled time with the coach name. Width bookings appear in all occupied lanes.')}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   {!activeBranchId && <Select value={boardBranchChoice} onValueChange={setBoardBranchChoice}>
                     <SelectTrigger className="w-44"><SelectValue placeholder={t('اختر الفرع', 'Select branch')} /></SelectTrigger>
                     <SelectContent>{branches.map(b => <SelectItem key={b.id} value={b.id}>{ar ? (b.name_ar || b.name) : (b.name || b.name_ar)}</SelectItem>)}</SelectContent>
                   </Select>}
-                  <Button variant="outline" size="sm" onClick={() => setWeekStart(addDays(weekStart, -7))}>‹</Button>
+                  <Button variant="outline" size="sm" onClick={() => { const next = addDays(weekStart, -7); setWeekStart(next); setBoardDate(next); }}>‹</Button>
                   <span className="text-sm font-medium" dir="ltr">{weekStart} — {addDays(weekStart, 6)}</span>
-                  <Button variant="outline" size="sm" onClick={() => setWeekStart(addDays(weekStart, 7))}>›</Button>
-                  <Button variant="ghost" size="sm" onClick={() => setWeekStart(weekStartOf(todayStr()))}>{t('اليوم', 'Today')}</Button>
+                  <Button variant="outline" size="sm" onClick={() => { const next = addDays(weekStart, 7); setWeekStart(next); setBoardDate(next); }}>›</Button>
+                  <Button variant="ghost" size="sm" onClick={() => { setWeekStart(weekStartOf(todayStr())); setBoardDate(todayStr()); }}>{t('اليوم', 'Today')}</Button>
                 </div>
               </div>
               {!boardBranchId && <p className="text-sm text-amber-700">{t('اختر الفرع لعرض إشغال الحارات.', 'Select a branch to view lane occupancy.')}</p>}
+              <div className="grid grid-cols-7 gap-1" role="tablist" aria-label={t('أيام الأسبوع', 'Weekdays')}>
+                {WEEKDAYS.map((day, index) => {
+                  const date = addDays(weekStart, index);
+                  const count = weeklyBookings.filter(b => b.date === date && b.status !== 'cancelled').length;
+                  return <button key={date} type="button" role="tab" aria-selected={boardDate === date} onClick={() => setBoardDate(date)} className={`rounded-lg border p-2 text-center text-xs hover:border-primary ${boardDate === date ? 'border-primary bg-primary/10 font-bold text-primary' : 'bg-muted/30'}`}>
+                    <span className="block">{ar ? day.ar : day.en}</span><span className="block" dir="ltr">{date.slice(5)}</span><span className="block text-[10px] text-muted-foreground">{count} {t('حجز', 'bookings')}</span>
+                  </button>;
+                })}
+              </div>
               <div className="overflow-x-auto">
-                <div className="grid min-w-[920px] grid-cols-[90px_repeat(7,minmax(115px,1fr))] gap-1 text-xs">
-                  <div />
-                  {WEEKDAYS.map((day, index) => <div key={day.key} className="rounded bg-muted/50 p-2 text-center font-semibold">{ar ? day.ar : day.en}<div dir="ltr">{addDays(weekStart, index)}</div></div>)}
-                  {[1, 2, 3, 4, 5].map(lane => <React.Fragment key={lane}>
-                    <div className="flex items-center rounded bg-blue-50 p-2 font-semibold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>
-                    {WEEKDAYS.map((day, index) => {
-                      const date = addDays(weekStart, index);
-                      const rows = weeklyBookings.filter(b => b.date === date && b.status !== 'cancelled' && (!b.lane_number || (b.orientation === 'width' ? (!b.lane_numbers?.length || b.lane_numbers.includes(lane)) : b.lane_number === lane)))
-                        .sort((a, b) => a.start_hour - b.start_hour);
-                      return <div key={date} className="min-h-20 rounded border p-1 space-y-1">
-                        {rows.map(b => <div key={b.id} className={`rounded p-1.5 ${b.orientation === 'width' ? 'bg-amber-100 text-amber-900' : 'bg-blue-100 text-blue-900'}`} title={b.notes || ''}>
-                          <div className="font-semibold">{hourLabel(b.start_hour, ar)} · {b.duration_hours} {t('س', 'h')}</div>
-                          <div className="truncate">{b.coach_name}</div>
-                          <div>{b.orientation === 'width' ? t('عرض', 'Width') : !b.lane_number ? t('حارة غير محددة', 'Unassigned') : t('طول', 'Length')}{isAdmin && !activeBranchId && b.branch_id ? ` · ${branchName(b.branch_id)}` : ''}</div>
+                <div className="min-w-[800px] text-xs">
+                  <div className="grid grid-cols-[70px_repeat(5,minmax(130px,1fr))] gap-1 mb-1">
+                    <div className="rounded bg-muted/50 p-2 text-center">{t('الوقت', 'Time')}</div>
+                    {[1, 2, 3, 4, 5].map(lane => <div key={lane} className="rounded bg-blue-50 p-2 text-center font-semibold">{t(`حارة ${lane}`, `Lane ${lane}`)}</div>)}
+                  </div>
+                  <div className="max-h-[650px] overflow-y-auto">
+                    <div className="grid grid-cols-[70px_repeat(5,minmax(130px,1fr))] gap-1">
+                      <div>{Array.from({ length: lastBoardHour - firstBoardHour }, (_, index) => <div key={index} className="h-14 border-b pt-1 text-center text-muted-foreground">{hourLabel(firstBoardHour + index, ar)}</div>)}</div>
+                      {[1, 2, 3, 4, 5].map(lane => <div key={lane} className="relative rounded border bg-muted/10" style={{ height: (lastBoardHour - firstBoardHour) * 56 }}>
+                        {Array.from({ length: lastBoardHour - firstBoardHour }, (_, index) => <button key={index} type="button" className="block h-14 w-full border-b text-center text-muted-foreground/60 hover:bg-primary/5 hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: firstBoardHour + index, lane_number: lane, branch_id: boardBranchId })); }} disabled={!boardBranchId} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(firstBoardHour + index, ar)}`, `Book lane ${lane} at ${hourLabel(firstBoardHour + index, ar)}`)}>+</button>)}
+                        {dayBookings.filter(b => !b.lane_number || (b.orientation === 'width' ? (!b.lane_numbers?.length || b.lane_numbers.includes(lane)) : b.lane_number === lane)).map(b => <div key={b.id} className={`absolute inset-x-1 z-10 overflow-hidden rounded border p-2 shadow-sm ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} style={{ top: (Number(b.start_hour) - firstBoardHour) * 56 + 2, height: Math.max(50, Number(b.duration_hours || 1) * 56 - 4) }} title={b.notes || ''}>
+                          <div className="font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
+                          <div className="truncate font-medium">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
+                          <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
                         </div>)}
-                        {!rows.length && boardBranchId && <button type="button" className="w-full h-full text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date, lane_number: lane, branch_id: boardBranchId })); }}>+ {t('حجز', 'Book')}</button>}
-                      </div>;
-                    })}
-                  </React.Fragment>)}
+                      </div>)}
+                    </div>
+                  </div>
                 </div>
               </div>
             </CardContent></Card>
