@@ -62,7 +62,7 @@ const ALL_PERMISSIONS = [
   { key: 'settings', label_ar: 'الإعدادات', label_en: 'Settings' },
   { key: 'renewals', label_ar: 'التجديدات', label_en: 'Renewals' },
   { key: 'daily-ledger', label_ar: 'اليومية المالية', label_en: 'Daily Ledger' },
-  { key: 'rentals', label_ar: 'تأجير الساعات', label_en: 'Hour Rentals' },
+  { key: 'rentals', label_ar: 'تأجير الحارات والساعات', label_en: 'Lane and Hour Rentals' },
   { key: 'rented-venues', label_ar: 'إيجار الملاعب (الملاعب المستأجرة)', label_en: 'Rented Venues' },
   { key: 'day-extensions', label_ar: 'ترحيل الأيام', label_en: 'Day Extensions' },
   { key: 'backup', label_ar: 'النسخ الاحتياطي', label_en: 'Backup' },

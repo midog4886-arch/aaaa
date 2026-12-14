@@ -75,6 +75,7 @@ export default function RentalsPage() {
   const [weekStart, setWeekStart] = useState(() => weekStartOf(todayStr()));
   const [boardDate, setBoardDate] = useState(todayStr);
   const [boardLane, setBoardLane] = useState('all');
+  const [slotLane, setSlotLane] = useState('1');
   const [laneSlots, setLaneSlots] = useState([]);
   const [showSlotEditor, setShowSlotEditor] = useState(false);
   const [draftHours, setDraftHours] = useState(DEFAULT_SLOT_HOURS);
@@ -203,9 +204,10 @@ export default function RentalsPage() {
   }, [showBooking, bookingBranchId, boardBranchId, laneSlots]);
 
   useEffect(() => {
-    if (boardLane !== 'all') setDraftHours(configuredHours(Number(boardLane), boardWeekday) || DEFAULT_SLOT_HOURS);
-    setShowSlotEditor(false);
-  }, [boardLane, boardWeekday, laneSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+    setDraftHours(configuredHours(Number(slotLane), boardWeekday) || DEFAULT_SLOT_HOURS);
+  }, [slotLane, boardWeekday, laneSlots]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { setShowSlotEditor(false); }, [boardWeekday]);
 
   useEffect(() => {
     branchesAPI.getAll().then(r => setBranches(r.data || [])).catch(() => {});
@@ -226,11 +228,11 @@ export default function RentalsPage() {
   };
 
   const saveLaneSlots = async () => {
-    if (!boardBranchId || boardLane === 'all' || draftHours.length === 0) return;
+    if (!boardBranchId || draftHours.length === 0) return;
     setSavingSlots(true);
     try {
-      const res = await rentalsAPI.updateLaneSlots({ branch_id: boardBranchId, lane_number: Number(boardLane), weekday: boardWeekday, hours: draftHours });
-      setLaneSlots(previous => [...previous.filter(slot => !(slot.lane_number === Number(boardLane) && slot.weekday === boardWeekday)), res.data]);
+      const res = await rentalsAPI.updateLaneSlots({ branch_id: boardBranchId, lane_number: Number(slotLane), weekday: boardWeekday, hours: draftHours });
+      setLaneSlots(previous => [...previous.filter(slot => !(slot.lane_number === Number(slotLane) && slot.weekday === boardWeekday)), res.data]);
       setShowSlotEditor(false);
       toast.success(t('تم حفظ مواعيد الحارة لهذا اليوم من الأسبوع', 'Lane hours saved for this weekday'));
     } catch (e) { toast.error(errDetail(e)); }
@@ -639,14 +641,11 @@ export default function RentalsPage() {
                   <SelectTrigger className="w-32 h-8"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">{t('كل الحارات', 'All lanes')}</SelectItem>{[1, 2, 3, 4, 5].map(lane => <SelectItem key={lane} value={String(lane)}>{t(`حارة ${lane}`, `Lane ${lane}`)}</SelectItem>)}</SelectContent>
                 </Select>
-                {boardLane !== 'all' && <>
-                  <span className="font-medium self-center">{configuredHours(Number(boardLane), boardWeekday) ? t(`${displayHours(Number(boardLane), boardWeekday).length} موعد محدد`, `${displayHours(Number(boardLane), boardWeekday).length} selected hours`) : t('مواعيد افتراضية — حدد مواعيد الحارة', 'Default hours — set this lane’s hours')}</span>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setShowSlotEditor(open => !open)}>{t('تحديد المواعيد', 'Set hours')}</Button>
-                </>}
-                <span className="text-muted-foreground self-center">{t('تظهر مواعيد الحارة المحددة لهذا اليوم فقط. الحجوزات القديمة تظل ظاهرة.', 'Only this lane’s selected weekday hours appear. Existing bookings remain visible.')}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowSlotEditor(open => !open)}>{t('تحديد ساعات الحارات', 'Set lane hours')}</Button>
+                <span className="text-muted-foreground self-center">{t('اضبط ساعات كل حارة لهذا اليوم مع بقاء الحارات الخمس ظاهرة. الحجوزات القديمة تظل ظاهرة.', 'Set each lane’s hours for this weekday while all five lanes remain visible. Existing bookings remain visible.')}</span>
               </div>
-              {showSlotEditor && boardLane !== 'all' && <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-3">
-                <div className="font-semibold text-sm">{t(`مواعيد حارة ${boardLane} يوم ${WEEKDAY_AR[boardWeekday]}`, `Lane ${boardLane} hours on ${boardWeekday}`)}</div>
+              {showSlotEditor && <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-sm">{t(`ساعات يوم ${WEEKDAY_AR[boardWeekday]} للحارة`, `Hours on ${boardWeekday} for lane`)}</span><Select value={slotLane} onValueChange={setSlotLane}><SelectTrigger className="w-32 h-8"><SelectValue /></SelectTrigger><SelectContent>{[1, 2, 3, 4, 5].map(lane => <SelectItem key={lane} value={String(lane)}>{t(`حارة ${lane}`, `Lane ${lane}`)}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">{configuredHours(Number(slotLane), boardWeekday) ? t(`${displayHours(Number(slotLane), boardWeekday).length} ساعة محددة`, `${displayHours(Number(slotLane), boardWeekday).length} selected hours`) : t('ساعات افتراضية', 'Default hours')}</span></div>
                 <div className="flex flex-wrap gap-2">{ALL_HOURS.map(hour => <button key={hour} type="button" onClick={() => setDraftHours(current => current.includes(hour) ? current.filter(h => h !== hour) : [...current, hour].sort((a, b) => a - b))} className={`rounded-full border px-3 py-1.5 text-xs ${draftHours.includes(hour) ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700'}`} aria-pressed={draftHours.includes(hour)}>{hourLabel(hour, ar)}</button>)}</div>
                 <div className="flex items-center gap-2"><Button size="sm" onClick={saveLaneSlots} disabled={savingSlots || draftHours.length === 0}>{t('حفظ مواعيد الحارة', 'Save lane hours')}</Button><Button type="button" variant="ghost" size="sm" onClick={() => setShowSlotEditor(false)}>{t('إلغاء', 'Cancel')}</Button><span className="text-xs text-muted-foreground">{t('اضغط الساعة لإضافتها أو إزالتها. التغيير يخص هذا الفرع والحارة واليوم من كل أسبوع.', 'Tap an hour to add or remove it for this branch, lane, and weekday.')}</span></div>
               </div>}
