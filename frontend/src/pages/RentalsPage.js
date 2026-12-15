@@ -191,6 +191,7 @@ export default function RentalsPage() {
 
   // Per-booking edit (actual persons count / rates on an unpaid booking)
   const [editBooking, setEditBooking] = useState(null);
+  const [editCountOnly, setEditCountOnly] = useState(false);
   const [editForm, setEditForm] = useState({ persons_count: '', person_rate: '', fixed_amount: '' });
   const [scheduleBooking, setScheduleBooking] = useState(null);
   const [scheduleForm, setScheduleForm] = useState(null);
@@ -409,7 +410,8 @@ export default function RentalsPage() {
   };
 
   // ===== Per-booking edit (actual persons count) =====
-  const openEditBooking = (b) => {
+  const openEditBooking = (b, countOnly = false) => {
+    setEditCountOnly(countOnly);
     setEditBooking(b);
     setEditForm({
       persons_count: b.persons_count != null ? String(b.persons_count) : '',
@@ -423,13 +425,13 @@ export default function RentalsPage() {
     const persons = parseInt(editForm.persons_count, 10) || 0;
     const personRate = parseFloat(editForm.person_rate) || 0;
     const hourPart = (editBooking.hourly_rate || 0) * (editBooking.duration_hours || 1);
-    if (editBooking.pricing_mode === 'fixed' && (parseFloat(editForm.fixed_amount) || 0) <= 0)
+    if (!editCountOnly && editBooking.pricing_mode === 'fixed' && (parseFloat(editForm.fixed_amount) || 0) <= 0)
       return toast.error(t('أدخل مبلغ الموعد الثابت', 'Enter the fixed booking amount'));
     if (editBooking.pricing_mode !== 'fixed' && (editBooking.pricing_mode === 'person' || hourPart <= 0) && (persons <= 0 || personRate <= 0))
       return toast.error(t('أدخل عدد الأفراد وسعر الفرد (لا يوجد سعر ساعة لهذا الحجز)', 'Enter persons count and rate (no hourly rate on this booking)'));
     setSaving(true);
     try {
-      await rentalsAPI.updateBooking(editBooking.id, { persons_count: persons, person_rate: personRate, ...(editBooking.pricing_mode === 'fixed' ? { fixed_amount: parseFloat(editForm.fixed_amount) || 0 } : {}) });
+      await rentalsAPI.updateBooking(editBooking.id, editCountOnly ? { persons_count: persons } : { persons_count: persons, person_rate: personRate, ...(editBooking.pricing_mode === 'fixed' ? { fixed_amount: parseFloat(editForm.fixed_amount) || 0 } : {}) });
       toast.success(t('تم تحديث الحجز', 'Booking updated'));
       setEditBooking(null);
       loadAll();
@@ -808,10 +810,10 @@ export default function RentalsPage() {
                           {rows.map(b => <div key={b.id} data-booking-card draggable={!saving} onDragStart={e => { if (e.target.closest('button')) { e.preventDefault(); return; } boardDrag.current = null; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(b.id)); setDraggedBooking({ booking: b, sourceLane: lane }); }} onDragEnd={() => { setDraggedBooking(null); setBookingDropTarget(null); }} className={`cursor-move rounded border p-2 leading-snug ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={t('اسحب لنقل الحجز إلى ساعة أو حارة أخرى', 'Drag to move to another hour or lane')}>
                             <div className="text-sm font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
                             <div className="font-semibold">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
-                            <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
+                            <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count != null ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
                             <div className="mt-1 flex flex-wrap gap-1">
                               <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
-                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b)}>{t('تعديل العدد', 'Edit count')}</button>}
+                              {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b, true)}>{t('تعديل عدد هذه الحصة', 'Edit this session count')}</button>}
                             </div>
                           </div>)}
                           {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-10 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, lane_numbers: [lane], branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}
@@ -1363,15 +1365,16 @@ export default function RentalsPage() {
         {/* ===== Edit booking persons dialog ===== */}
         <Dialog open={!!editBooking} onOpenChange={(o) => { if (!o) setEditBooking(null); }}>
           <DialogContent className="max-w-sm" dir={ar ? 'rtl' : 'ltr'}>
-            <DialogHeader><DialogTitle>{t('تعديل العدد والسعر', 'Edit count and price')}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{editCountOnly ? t('تعديل عدد الأطفال لهذه الحصة', 'Edit children in this session') : t('تعديل العدد والسعر', 'Edit count and price')}</DialogTitle></DialogHeader>
             {editBooking && (
               <div className="space-y-3">
                 <div className="text-xs text-muted-foreground bg-muted/40 rounded-md p-2">
-                  {editBooking.coach_name} — {editBooking.date} ({WEEKDAY_AR[editBooking.weekday] || editBooking.weekday}) — {hourLabel(editBooking.start_hour, ar)}
+                  {editBooking.coach_name} — {editBooking.date} ({WEEKDAY_AR[editBooking.weekday] || editBooking.weekday}) — {hourLabel(editBooking.start_hour, ar)} — {t('حارة', 'Lane')} {(editBooking.lane_numbers?.length ? editBooking.lane_numbers : [editBooking.lane_number]).filter(Boolean).join('، ')}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                {editCountOnly && <p className="text-xs text-blue-700">{t('سيتغير عدد هذه الحصة فقط، ولن تتغير أعداد الحصص الأخرى.', 'Only this session count will change; other sessions stay unchanged.')}</p>}
+                <div className={`grid gap-3 ${editCountOnly ? 'grid-cols-1' : 'grid-cols-2'}`}>
                   <div>
-                    <Label>{t('عدد الأفراد', 'Persons')}</Label>
+                    <Label>{editCountOnly ? t('عدد الأطفال في هذه الحصة', 'Children in this session') : t('عدد الأفراد', 'Persons')}</Label>
                     <Input
                       type="number" min="0" step="1" autoFocus
                       value={editForm.persons_count}
@@ -1379,7 +1382,7 @@ export default function RentalsPage() {
                       data-testid="input-edit-persons"
                     />
                   </div>
-                  <div>
+                  {!editCountOnly && <div>
                     <Label>{t('سعر الفرد / ساعة', 'Rate per person/hr')}</Label>
                     <Input
                       type="number" min="0"
@@ -1387,9 +1390,9 @@ export default function RentalsPage() {
                       onChange={e => setEditForm(p => ({ ...p, person_rate: e.target.value }))}
                       data-testid="input-edit-person-rate"
                     />
-                  </div>
+                  </div>}
                 </div>
-                {editBooking.pricing_mode === 'fixed' && <div><Label>{t('مبلغ الموعد الثابت', 'Fixed booking amount')}</Label><Input type="number" min="0" value={editForm.fixed_amount} onChange={e => setEditForm(p => ({ ...p, fixed_amount: e.target.value }))} /></div>}
+                {!editCountOnly && editBooking.pricing_mode === 'fixed' && <div><Label>{t('مبلغ الموعد الثابت', 'Fixed booking amount')}</Label><Input type="number" min="0" value={editForm.fixed_amount} onChange={e => setEditForm(p => ({ ...p, fixed_amount: e.target.value }))} /></div>}
                 {(() => {
                   const dur = editBooking.duration_hours || 1;
                   const hourPart = editBooking.pricing_mode === 'fixed' || editBooking.pricing_mode === 'person' ? 0 : (editBooking.hourly_rate || 0) * dur;
