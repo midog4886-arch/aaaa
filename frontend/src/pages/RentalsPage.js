@@ -95,7 +95,10 @@ export default function RentalsPage() {
       const dy = event.clientY - start.y;
       if (!boardWasDragged.current && Math.hypot(dx, dy) < 5) return;
       if (!boardWasDragged.current) { boardWasDragged.current = true; setBoardDragging(true); }
-      scroller.scrollLeft = start.left - dx;
+      // RTL scrollLeft uses negative values in Chromium. Match the drag
+      // direction to the scroll container so all five lanes remain reachable.
+      const horizontalDirection = window.getComputedStyle(scroller).direction === 'rtl' ? 1 : -1;
+      scroller.scrollLeft = start.left + horizontalDirection * dx;
       scroller.scrollTop = start.top - dy;
       event.preventDefault();
     };
@@ -724,7 +727,7 @@ export default function RentalsPage() {
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
                 <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
-              <div ref={boardScrollRef} className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+              <div ref={boardScrollRef} dir={ar ? 'rtl' : 'ltr'} className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
                 onMouseDown={e => { if (e.button !== 0) return; boardDrag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }; boardWasDragged.current = false; e.preventDefault(); }}
                 onDragStart={e => e.preventDefault()}
                 onClickCapture={e => { if (boardWasDragged.current) { e.preventDefault(); e.stopPropagation(); boardWasDragged.current = false; } }}>
