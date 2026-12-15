@@ -80,6 +80,8 @@ export default function RentalsPage() {
   const boardDrag = useRef(null);
   const boardWasDragged = useRef(false);
   const [boardDragging, setBoardDragging] = useState(false);
+  const [draggedBooking, setDraggedBooking] = useState(null);
+  const [bookingDropTarget, setBookingDropTarget] = useState(null);
   useEffect(() => {
     const stopDrag = () => {
       if (!boardDrag.current) return;
@@ -456,6 +458,35 @@ export default function RentalsPage() {
     } finally { setSaving(false); }
   };
 
+  const dropBooking = async (hour, lane) => {
+    if (!draggedBooking || saving) return;
+    const { booking, sourceLane } = draggedBooking;
+    setDraggedBooking(null);
+    setBookingDropTarget(null);
+    const currentLanes = booking.lane_numbers?.length ? booking.lane_numbers.map(Number) : [Number(booking.lane_number || sourceLane)];
+    const shift = lane - sourceLane;
+    const nextLanes = currentLanes.map(n => n + shift);
+    if (nextLanes.some(n => n < 1 || n > 5)) {
+      toast.error(t('لا يمكن نقل الحجز خارج الحارات الخمس', 'Booking cannot move outside the five lanes'));
+      return;
+    }
+    if (Number(booking.start_hour) === hour && shift === 0) return;
+    setSaving(true);
+    try {
+      await rentalsAPI.changeBookingSchedule(booking.id, {
+        start_hour: hour,
+        lane_number: nextLanes[0],
+        lane_numbers: nextLanes,
+        orientation: booking.orientation || 'length',
+        scope: 'one',
+      });
+      toast.success(t('تم نقل الحجز', 'Booking moved'));
+      loadAll();
+    } catch (e) {
+      toast.error(errDetail(e));
+    } finally { setSaving(false); }
+  };
+
   const cancelBooking = async (b) => {
     if (!window.confirm(t('إلغاء هذا الحجز؟', 'Cancel this booking?'))) return;
     try {
@@ -744,9 +775,8 @@ export default function RentalsPage() {
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
                 <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
-              <div ref={boardScrollRef} dir={ar ? 'rtl' : 'ltr'} className={`max-h-[560px] overflow-auto select-none ${boardDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-                onPointerDown={e => { if (e.pointerType === 'mouse' && e.button !== 0) return; boardDrag.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop, horizontalSign: null, verticalSign: null }; boardWasDragged.current = false; }}
-                onDragStart={e => e.preventDefault()}
+              <div ref={boardScrollRef} dir={ar ? 'rtl' : 'ltr'} className={`max-h-[560px] overflow-auto select-none ${boardDragging ? 'cursor-grabbing' : 'cursor-default'}`}
+                onPointerDown={e => { if (e.target.closest('[data-booking-card]')) return; if (e.pointerType === 'mouse' && e.button !== 0) return; boardDrag.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop, horizontalSign: null, verticalSign: null }; boardWasDragged.current = false; }}
                 onClickCapture={e => { if (boardWasDragged.current) { e.preventDefault(); e.stopPropagation(); boardWasDragged.current = false; } }}>
                 <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1000px]' : 'min-w-[360px]'}`}>
                   <div className="sticky top-0 z-10 grid gap-1 mb-1 bg-white" style={{ gridTemplateColumns: `78px repeat(${visibleLanes.length}, minmax(170px, 1fr))` }}>
@@ -759,8 +789,10 @@ export default function RentalsPage() {
                       {visibleLanes.map(lane => {
                         const rows = dayBookings.filter(b => Number(b.start_hour) === hour && bookingUsesLane(b, lane));
                         const scheduled = displayHours(lane, boardWeekday).includes(hour);
-                        return <div key={lane} className={`min-h-16 rounded border p-1 ${scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}>
-                          {rows.map(b => <div key={b.id} className={`rounded border p-2 leading-snug ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={b.notes || ''}>
+                        return <div key={lane} className={`min-h-16 rounded border p-1 ${bookingDropTarget?.hour === hour && bookingDropTarget?.lane === lane ? 'border-primary bg-primary/15 ring-2 ring-primary' : scheduled ? 'bg-muted/10' : 'bg-slate-100 text-slate-500'}`}
+                          onDragOver={e => { if (!draggedBooking) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (bookingDropTarget?.hour !== hour || bookingDropTarget?.lane !== lane) setBookingDropTarget({ hour, lane }); }}
+                          onDrop={e => { e.preventDefault(); dropBooking(hour, lane); }}>
+                          {rows.map(b => <div key={b.id} data-booking-card draggable={!saving} onDragStart={e => { if (e.target.closest('button')) { e.preventDefault(); return; } boardDrag.current = null; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(b.id)); setDraggedBooking({ booking: b, sourceLane: lane }); }} onDragEnd={() => { setDraggedBooking(null); setBookingDropTarget(null); }} className={`cursor-move rounded border p-2 leading-snug ${b.orientation === 'width' ? 'border-amber-300 bg-amber-100 text-amber-950' : 'border-blue-300 bg-blue-100 text-blue-950'}`} title={t('اسحب لنقل الحجز إلى ساعة أو حارة أخرى', 'Drag to move to another hour or lane')}>
                             <div className="text-sm font-bold">{hourLabel(Number(b.start_hour), ar)} – {hourLabel(Number(b.start_hour) + Number(b.duration_hours || 1), ar)}</div>
                             <div className="font-semibold">{b.coach_name || t('مدرب غير محدد', 'Unnamed coach')}</div>
                             <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
