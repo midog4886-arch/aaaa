@@ -37,7 +37,8 @@
 // invisible in the created_at-based new-members list.
 // v34: membership cards no longer repeat a duplicated activity (dedupe by
 // name, keeping the latest-ending copy — e.g. after a renewal).
-const CACHE_NAME = 'gcsp-academy-v112';
+// v113: refresh installed apps after the rental timetable drag fix.
+const CACHE_NAME = 'gcsp-academy-v113';
 const OFFLINE_URL = '/offline.html';
 
 // Assets to cache immediately on install
