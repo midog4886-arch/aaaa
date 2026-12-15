@@ -113,6 +113,7 @@ class ScheduleChange(BaseModel):
     orientation: str = "length"
     lane_numbers: Optional[List[int]] = None
     scope: str = "one"  # one / future
+    force: bool = False  # Override academy levels only; rental conflicts still block.
 
 
 class LaneSlotsUpdate(BaseModel):
@@ -698,7 +699,7 @@ async def change_booking_schedule(booking_id: str, data: ScheduleChange, current
                 data.lane_number, data.orientation, data.lane_numbers,
                 exclude_booking_ids=ids,
             ))
-        if conflicts:
+        if _blocking_conflicts(conflicts, data.force):
             raise HTTPException(status_code=409, detail={"message": "توجد تعارضات في المواعيد", "conflicts": conflicts[:30]})
         await db.rental_bookings.update_many({"id": {"$in": ids}, "branch_id": branch_id}, {"$set": {
             "start_hour": data.start_hour,

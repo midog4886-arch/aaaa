@@ -440,7 +440,7 @@ export default function RentalsPage() {
   const openScheduleEdit = (b) => {
     setScheduleBooking(b);
     setScheduleForm({ start_hour: b.start_hour, lane_number: b.lane_number || 1,
-      orientation: b.orientation || 'length', lane_numbers: b.lane_numbers?.length ? b.lane_numbers : (b.orientation === 'width' ? [1, 2, 3, 4, 5] : [b.lane_number || 1]), scope: 'one' });
+      orientation: b.orientation || 'length', lane_numbers: b.lane_numbers?.length ? b.lane_numbers : (b.orientation === 'width' ? [1, 2, 3, 4, 5] : [b.lane_number || 1]), scope: 'one', force: false });
     setScheduleConflicts([]);
   };
 
@@ -471,19 +471,32 @@ export default function RentalsPage() {
       return;
     }
     if (Number(booking.start_hour) === hour && shift === 0) return;
+    const payload = {
+      start_hour: hour,
+      lane_number: nextLanes[0],
+      lane_numbers: nextLanes,
+      orientation: booking.orientation || 'length',
+      scope: 'one',
+    };
     setSaving(true);
     try {
-      await rentalsAPI.changeBookingSchedule(booking.id, {
-        start_hour: hour,
-        lane_number: nextLanes[0],
-        lane_numbers: nextLanes,
-        orientation: booking.orientation || 'length',
-        scope: 'one',
-      });
+      await rentalsAPI.changeBookingSchedule(booking.id, payload);
       toast.success(t('تم نقل الحجز', 'Booking moved'));
       loadAll();
     } catch (e) {
-      toast.error(errDetail(e));
+      const conflicts = e?.response?.data?.detail?.conflicts;
+      if (e?.response?.status === 409 && conflicts?.length && conflicts.every(c => c.type === 'level')) {
+        const details = [...new Set(conflicts.map(c => c.description))].slice(0, 3).join('\n');
+        if (window.confirm(t(`يوجد تعارض مع مواعيد الأكاديمية:\n${details}\n\nهل تريد نقل هذا الحجز رغم ذلك؟`, `This conflicts with academy schedules:\n${details}\n\nMove this booking anyway?`))) {
+          try {
+            await rentalsAPI.changeBookingSchedule(booking.id, { ...payload, force: true });
+            toast.success(t('تم نقل الحجز مع تجاوز تعارض الأكاديمية', 'Booking moved despite academy conflict'));
+            loadAll();
+          } catch (retryError) { toast.error(errDetail(retryError)); }
+        }
+      } else {
+        toast.error(conflicts?.length ? conflicts[0].description : errDetail(e));
+      }
     } finally { setSaving(false); }
   };
 
@@ -1341,6 +1354,7 @@ export default function RentalsPage() {
                 </SelectContent>
               </Select></div>}
               {scheduleConflicts.length > 0 && <div className="rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">{scheduleConflicts.slice(0, 8).map((c, i) => <div key={i}>{c.date}: {c.description}</div>)}</div>}
+              {scheduleConflicts.length > 0 && scheduleConflicts.every(c => c.type === 'level') && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!scheduleForm.force} onChange={e => setScheduleForm(p => ({ ...p, force: e.target.checked }))} />{t('تجاوز تعارض مواعيد الأكاديمية', 'Override academy schedule conflicts')}</label>}
             </div>}
             <DialogFooter><Button variant="outline" onClick={() => setScheduleBooking(null)}>{t('إلغاء', 'Cancel')}</Button><Button onClick={saveScheduleEdit} disabled={saving || (scheduleForm?.orientation === 'width' && !scheduleForm?.lane_numbers?.length)}>{t('حفظ الموعد', 'Save time')}</Button></DialogFooter>
           </DialogContent>
