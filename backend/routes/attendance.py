@@ -1173,13 +1173,23 @@ async def get_session_quota_alerts(
 @router.get("/today-summary")
 async def get_today_summary(
     branch_filter: Optional[str] = None,
+    date: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
-    """Returns present/expected/absent members for today (Saudi tz)."""
+    """Returns present/expected/absent members for a selected Saudi calendar day."""
     saudi_tz = timezone(timedelta(hours=3))
     now_saudi = datetime.now(saudi_tz)
-    today_str = now_saudi.strftime("%Y-%m-%d")
-    today_day = now_saudi.strftime("%A").lower()
+    if date:
+        try:
+            selected_day = datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=422, detail="تاريخ الحضور غير صالح")
+        if selected_day.date() > now_saudi.date():
+            raise HTTPException(status_code=422, detail="لا يمكن مراجعة تاريخ مستقبلي")
+    else:
+        selected_day = now_saudi
+    today_str = selected_day.strftime("%Y-%m-%d")
+    today_day = selected_day.strftime("%A").lower()
     today_day_ar = ENGLISH_TO_ARABIC_DAY.get(today_day, today_day)
 
     query = {}
@@ -1367,7 +1377,7 @@ async def get_today_summary(
     present_by_member = {}
     for r in today_records:
         mid = r.get("member_id")
-        if not mid or mid not in active_member_ids:
+        if not mid or (not date and mid not in active_member_ids):
             continue
         if mid not in present_by_member:
             m_doc = members_by_id.get(mid, {})
@@ -1538,7 +1548,7 @@ async def get_today_summary(
     by_branch = {}
     by_activity = {}
     for r in today_records:
-        if r.get("member_id") not in active_member_ids:
+        if not date and r.get("member_id") not in active_member_ids:
             continue
         b = r.get("branch_id", "")
         by_branch[b] = by_branch.get(b, 0) + 1
@@ -1554,7 +1564,7 @@ async def get_today_summary(
         "expected_count": len(expected),
         "absent_count": len(absent),
         "present": present_list,
-        "present_records": [r for r in today_records if r.get("member_id") in active_member_ids],
+        "present_records": [r for r in today_records if date or r.get("member_id") in active_member_ids],
         "expected": expected,
         "absent": absent,
         "by_branch": by_branch,

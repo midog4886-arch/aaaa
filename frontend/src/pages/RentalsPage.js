@@ -511,8 +511,11 @@ export default function RentalsPage() {
     } catch (e) { toast.error(errDetail(e)); }
   };
 
-  const deleteBooking = async (b) => {
-    if (!window.confirm(t('حذف الحجز نهائياً؟', 'Delete booking permanently?'))) return;
+  const deleteBooking = async (b, fromBoard = false) => {
+    const description = fromBoard
+      ? t(`حذف هذه الحصة فقط؟\n${b.coach_name || 'المدرب'} · ${b.date} · ${hourLabel(Number(b.start_hour), true)} · حارة ${b.lane_number}\nلن تُحذف حصص المدرب الأخرى.`, `Delete this session only?\n${b.coach_name || 'Coach'} · ${b.date} · ${hourLabel(Number(b.start_hour), false)} · Lane ${b.lane_number}\nThe coach's other sessions will remain.`)
+      : t('حذف الحجز نهائياً؟', 'Delete booking permanently?');
+    if (!window.confirm(description)) return;
     try {
       await rentalsAPI.deleteBooking(b.id);
       toast.success(t('تم الحذف', 'Deleted'));
@@ -814,6 +817,7 @@ export default function RentalsPage() {
                             <div className="mt-1 flex flex-wrap gap-1">
                               <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
                               {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b, true)}>{t('تعديل عدد هذه الحصة', 'Edit this session count')}</button>}
+                              {isAdmin && b.payment_status !== 'paid' && <button type="button" className="rounded border border-red-300 bg-white/60 px-1.5 py-0.5 text-xs font-semibold text-red-700 hover:bg-red-50" onClick={() => deleteBooking(b, true)}>{t('حذف هذه الحصة', 'Delete this session')}</button>}
                             </div>
                           </div>)}
                           {scheduled && !rows.length && boardBranchId && <button type="button" className="w-full min-h-10 text-muted-foreground hover:text-primary" onClick={() => { openNewBooking(); setBk(prev => ({ ...prev, date: boardDate, start_hour: hour, lane_number: lane, lane_numbers: [lane], branch_id: boardBranchId })); }} aria-label={t(`حجز الحارة ${lane} الساعة ${hourLabel(hour, ar)}`, `Book lane ${lane} at ${hourLabel(hour, ar)}`)}>+ {t('حجز', 'Book')}</button>}

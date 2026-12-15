@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { CheckCheck, UserX, Users, Search, Phone, MessageCircle, Download, RefreshCcw, Clock, Loader2 } from 'lucide-react';
 
 const TodayAttendancePage = () => {
+  const currentSaudiDate = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Riyadh' });
   const { language } = useLanguage();
   const navigate = useNavigate();
   const { selectedBranchId, user } = useAuth();
@@ -28,6 +29,8 @@ const TodayAttendancePage = () => {
     return next;
   });
   const [data, setData] = useState(null);
+  const [selectedDate, setSelectedDate] = useState(currentSaudiDate);
+  const isToday = selectedDate === currentSaudiDate();
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [activityFilter, setActivityFilter] = useState('');
@@ -79,7 +82,7 @@ const TodayAttendancePage = () => {
   const load = async () => {
     setLoading(true);
     try {
-      const params = selectedBranchId && selectedBranchId !== 'all' ? { branch_filter: selectedBranchId } : {};
+      const params = selectedBranchId && selectedBranchId !== 'all' ? { branch_filter: selectedBranchId, date: selectedDate } : { date: selectedDate };
       const res = await attendanceAPI.getTodaySummary(params);
       setData(res.data);
     } catch (e) {
@@ -89,7 +92,7 @@ const TodayAttendancePage = () => {
     }
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [selectedBranchId]);
+  useEffect(() => { setSelectedIds(new Set()); load(); /* eslint-disable-next-line */ }, [selectedBranchId, selectedDate]);
 
   useEffect(() => {
     if (user?.is_admin) {
@@ -259,10 +262,13 @@ const TodayAttendancePage = () => {
       <div className="space-y-6 animate-fade-in">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
-            <h2 className="text-xl font-bold">{ar ? `حضور اليوم — ${data?.day_name_ar || ''} ${data?.date || ''}` : `Today — ${data?.date}`}</h2>
-            <p className="text-xs text-muted-foreground">{ar ? 'يعرض من تم تسجيل حضوره اليوم ومن لم يحضر من المتوقعين حسب الجدول' : 'Shows who attended today and who is expected based on schedule'}</p>
+            <h2 className="text-xl font-bold">{ar ? `حضور ${isToday ? 'اليوم' : 'يوم'} — ${data?.day_name_ar || ''} ${data?.date || ''}` : `${isToday ? 'Today' : 'Attendance'} — ${data?.date}`}</h2>
+            <p className="text-xs text-muted-foreground">{ar ? 'اختر تاريخًا لمراجعة سجلات الحضور. قوائم المتوقعين للأيام السابقة تُحسب من بيانات الجدول والاشتراكات الحالية.' : 'Choose a date to review check-ins. Past expected lists use current schedules and subscriptions.'}</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm font-medium" htmlFor="attendance-review-date">{ar ? 'التاريخ' : 'Date'}</label>
+            <Input id="attendance-review-date" type="date" className="w-40" value={selectedDate} max={currentSaudiDate()} onChange={e => e.target.value && setSelectedDate(e.target.value)} />
+            {!isToday && <Button variant="outline" size="sm" onClick={() => setSelectedDate(currentSaudiDate())}>{ar ? 'اليوم' : 'Today'}</Button>}
             <Button variant="outline" size="sm" onClick={load}><RefreshCcw className="w-4 h-4 ml-1" />{ar ? 'تحديث' : 'Refresh'}</Button>
             <Button variant="outline" size="sm" onClick={exportCSV}><Download className="w-4 h-4 ml-1" />{ar ? 'تصدير' : 'Export'}</Button>
           </div>
@@ -484,21 +490,21 @@ const TodayAttendancePage = () => {
             {absentList.length > 0 && (
               <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
                 <span className="text-sm text-muted-foreground">
-                  {selectedIds.size > 0
+                  {!isToday ? (ar ? 'عرض سجل تاريخ سابق' : 'Viewing a past date') : selectedIds.size > 0
                     ? (ar ? `تم تحديد ${selectedIds.size} عضو` : `${selectedIds.size} selected`)
                     : (ar ? 'حدد الأعضاء لتحضيرهم دفعة واحدة' : 'Select members to check in at once')}
                 </span>
-                <Button size="sm" disabled={selectedIds.size === 0 || bulkLoading} onClick={runBulkCheckin}>
+                {isToday && <Button size="sm" disabled={selectedIds.size === 0 || bulkLoading} onClick={runBulkCheckin}>
                   {bulkLoading ? <Loader2 className="w-4 h-4 ml-1 animate-spin" /> : <CheckCheck className="w-4 h-4 ml-1" />}
                   {ar ? `تحضير جماعي (${selectedIds.size})` : `Bulk check-in (${selectedIds.size})`}
-                </Button>
+                </Button>}
               </div>
             )}
             <Card><CardContent className="p-0 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/50">
                   <tr>
-                    <th className="p-3 w-10"><Checkbox checked={allAbsentSelected} onCheckedChange={toggleAllAbsent} /></th>
+                    <th className="p-3 w-10">{isToday && <Checkbox checked={allAbsentSelected} onCheckedChange={toggleAllAbsent} />}</th>
                     <th className="text-right p-3">{ar ? 'العضو' : 'Member'}</th>
                     <th className="text-right p-3">{ar ? 'الكود' : 'Code'}</th>
                     <th className="text-right p-3">{ar ? 'الأنشطة المتوقعة' : 'Expected activities'}</th>
@@ -514,7 +520,7 @@ const TodayAttendancePage = () => {
                   {absentList.map(r => (
                     <tr key={r.member_id} className="border-t hover:bg-muted/30">
                       <td className="p-3 align-top" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox checked={selectedIds.has(r.member_id)} onCheckedChange={() => toggleSelect(r.member_id)} />
+                        {isToday && <Checkbox checked={selectedIds.has(r.member_id)} onCheckedChange={() => toggleSelect(r.member_id)} />}
                       </td>
                       <td
                         className="p-3 flex items-center gap-2 cursor-pointer group"
@@ -547,7 +553,7 @@ const TodayAttendancePage = () => {
                       <td className="p-3 text-xs">{branchName(r.branch_id)}</td>
                       <td className="p-3">
                         <div className="flex gap-1">
-                          {r.phone && <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => sendWhatsApp(r.phone, r.member_name)}><MessageCircle className="w-3 h-3" /></Button>}
+                          {isToday && r.phone && <Button size="sm" variant="outline" className="h-7 px-2" onClick={() => sendWhatsApp(r.phone, r.member_name)}><MessageCircle className="w-3 h-3" /></Button>}
                           {r.phone && <a href={`tel:${r.phone}`}><Button size="sm" variant="outline" className="h-7 px-2"><Phone className="w-3 h-3" /></Button></a>}
                         </div>
                       </td>
