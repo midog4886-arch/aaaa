@@ -82,29 +82,46 @@ export default function RentalsPage() {
   const [boardDragging, setBoardDragging] = useState(false);
   useEffect(() => {
     const stopDrag = () => {
+      if (!boardDrag.current) return;
       boardDrag.current = null;
       setBoardDragging(false);
-      window.setTimeout(() => { boardWasDragged.current = false; }, 0);
+      window.setTimeout(() => { boardWasDragged.current = false; }, 200);
     };
     const moveBoard = event => {
       const start = boardDrag.current;
       const scroller = boardScrollRef.current;
-      if (!start || !scroller) return;
-      if (!(event.buttons & 1)) { stopDrag(); return; }
+      if (!start || !scroller || event.pointerId !== start.pointerId) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       if (!boardWasDragged.current && Math.hypot(dx, dy) < 5) return;
       if (!boardWasDragged.current) { boardWasDragged.current = true; setBoardDragging(true); }
-      // RTL scrollLeft uses negative values in Chromium. Match the drag
-      // direction to the scroll container so all five lanes remain reachable.
-      const horizontalDirection = window.getComputedStyle(scroller).direction === 'rtl' ? 1 : -1;
-      scroller.scrollLeft = start.left + horizontalDirection * dx;
-      scroller.scrollTop = start.top - dy;
+      const rtl = window.getComputedStyle(scroller).direction === 'rtl';
+      // At the edge, allow the first drag in either direction to enter the board.
+      if (start.horizontalSign == null && dx !== 0) {
+        const natural = rtl ? 1 : -1;
+        const next = start.left + natural * dx;
+        const max = scroller.scrollWidth - scroller.clientWidth;
+        const minLeft = rtl ? -max : 0;
+        const maxLeft = rtl ? 0 : max;
+        start.horizontalSign = next < minLeft || next > maxLeft ? -natural : natural;
+      }
+      if (start.verticalSign == null && dy !== 0) {
+        const next = start.top - dy;
+        const max = scroller.scrollHeight - scroller.clientHeight;
+        start.verticalSign = next < 0 || next > max ? 1 : -1;
+      }
+      scroller.scrollLeft = start.left + (start.horizontalSign || 0) * dx;
+      scroller.scrollTop = start.top + (start.verticalSign || 0) * dy;
       event.preventDefault();
     };
-    window.addEventListener('mousemove', moveBoard);
-    window.addEventListener('mouseup', stopDrag);
-    return () => { window.removeEventListener('mousemove', moveBoard); window.removeEventListener('mouseup', stopDrag); };
+    window.addEventListener('pointermove', moveBoard, { passive: false });
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    return () => {
+      window.removeEventListener('pointermove', moveBoard);
+      window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
+    };
   }, []);
   const [slotLanes, setSlotLanes] = useState([1]);
   const [laneSlots, setLaneSlots] = useState([]);
@@ -727,8 +744,8 @@ export default function RentalsPage() {
                 <Button size="sm" onClick={saveLaneSlots} disabled={savingSlots}>{t('حفظ', 'Save')}</Button>
                 <span className="text-muted-foreground self-center">{t('ستُطبّق الساعات نفسها على كل الحارات المحددة. الحجوزات القديمة تظل ظاهرة.', 'The same hours will apply to every selected lane. Existing bookings remain visible.')}</span>
               </div>}
-              <div ref={boardScrollRef} dir={ar ? 'rtl' : 'ltr'} className={`max-h-[560px] overflow-auto ${boardDragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
-                onMouseDown={e => { if (e.button !== 0) return; boardDrag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop }; boardWasDragged.current = false; e.preventDefault(); }}
+              <div ref={boardScrollRef} dir={ar ? 'rtl' : 'ltr'} className={`max-h-[560px] overflow-auto select-none ${boardDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+                onPointerDown={e => { if (e.pointerType === 'mouse' && e.button !== 0) return; boardDrag.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop, horizontalSign: null, verticalSign: null }; boardWasDragged.current = false; }}
                 onDragStart={e => e.preventDefault()}
                 onClickCapture={e => { if (boardWasDragged.current) { e.preventDefault(); e.stopPropagation(); boardWasDragged.current = false; } }}>
                 <div className={`text-sm ${boardLane === 'all' ? 'min-w-[1000px]' : 'min-w-[360px]'}`}>
