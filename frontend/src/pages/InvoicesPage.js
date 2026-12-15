@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -78,6 +78,8 @@ export const InvoicesPage = () => {
   const [filterEndDate, setFilterEndDate] = useState('');
   const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
   const [activeTab, setActiveTab] = useState('invoices');
+  const [invoicePage, setInvoicePage] = useState(1);
+  const invoicesPerPage = 30;
 
   const [isAddMemberDialogOpen, setIsAddMemberDialogOpen] = useState(false);
   const [addMemberSource, setAddMemberSource] = useState('invoice');
@@ -87,7 +89,7 @@ export const InvoicesPage = () => {
   const [regFormsPasswordInput, setRegFormsPasswordInput] = useState('');
   const [regFormsPasswordAction, setRegFormsPasswordAction] = useState('forms');
 
-  const loadData = async () => {
+  const loadData = async (invoicesOnly = false) => {
     const sequence = ++loadSequenceRef.current;
     lastAutoRefreshRef.current = Date.now();
     const branchKey = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : 'all';
@@ -105,6 +107,7 @@ export const InvoicesPage = () => {
     } finally {
       if (sequence === loadSequenceRef.current) setLoading(false);
     }
+    if (invoicesOnly === true) return;
     // The invoice list is usable before form, member, and settings lookups finish.
     const supplemental = [
       [membersAPI.getAll({ ...branchParams, exclude_photo: true }), setMembers],
@@ -129,7 +132,7 @@ export const InvoicesPage = () => {
   useEffect(() => {
     const refreshWhenReturning = () => {
       if (document.visibilityState !== 'visible' || Date.now() - lastAutoRefreshRef.current < 60_000) return;
-      loadData();
+      loadData(true);
     };
     window.addEventListener('focus', refreshWhenReturning);
     document.addEventListener('visibilitychange', refreshWhenReturning);
@@ -173,7 +176,7 @@ export const InvoicesPage = () => {
 
   const todayRiyadh = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
-  const filteredInvoices = invoices.filter(inv => {
+  const filteredInvoices = useMemo(() => invoices.filter(inv => {
     const matchSearch = !searchTerm || inv.member_name?.toLowerCase().includes(searchTerm.toLowerCase()) || inv.id?.includes(searchTerm) || inv.customer_phone?.includes(searchTerm);
     const matchStatus = filterStatus === 'all' || (filterStatus === 'due' ? ['pending', 'partial'].includes(inv.status) && ((inv.total || 0) - (inv.paid_amount || 0)) > 0 : inv.status === filterStatus);
     const isRenewalInv = inv.is_renewal || (inv.notes || '').includes('تجديد');
@@ -183,7 +186,11 @@ export const InvoicesPage = () => {
     const matchStart = !filterStartDate || invDate >= filterStartDate;
     const matchEnd = !filterEndDate || invDate <= filterEndDate;
     return matchSearch && matchStatus && matchRenewal && matchActivity && matchStart && matchEnd;
-  }).sort((a, b) => filterStatus === 'due' ? Number(Boolean(b.payment_due_date && b.payment_due_date < todayRiyadh)) - Number(Boolean(a.payment_due_date && a.payment_due_date < todayRiyadh)) : 0);
+  }).sort((a, b) => filterStatus === 'due' ? Number(Boolean(b.payment_due_date && b.payment_due_date < todayRiyadh)) - Number(Boolean(a.payment_due_date && a.payment_due_date < todayRiyadh)) : 0), [invoices, searchTerm, filterStatus, filterRenewalOnly, filterActivity, filterStartDate, filterEndDate, todayRiyadh]);
+  const invoicePageCount = Math.max(1, Math.ceil(filteredInvoices.length / invoicesPerPage));
+  const visibleInvoicePage = Math.min(invoicePage, invoicePageCount);
+  const visibleInvoices = useMemo(() => filteredInvoices.slice((visibleInvoicePage - 1) * invoicesPerPage, visibleInvoicePage * invoicesPerPage), [filteredInvoices, visibleInvoicePage]);
+  useEffect(() => { setInvoicePage(1); }, [selectedBranchId, searchTerm, filterStatus, filterRenewalOnly, filterActivity, filterStartDate, filterEndDate]);
 
   const qrCardHook = useQRCardPrint({ language });
   const { isQRCardDialogOpen, setIsQRCardDialogOpen, qrCardMember, setQrCardMember, qrCardSubscription, setQrCardSubscription, handleOpenQRCard, handlePrintQRCard, handleSendQRCardWhatsApp } = qrCardHook;
@@ -467,6 +474,14 @@ export const InvoicesPage = () => {
                 </span>
               </div>
             )}
+            {filteredInvoices.length > invoicesPerPage && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} من ${filteredInvoices.length} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} of ${filteredInvoices.length} invoices`}</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={visibleInvoicePage <= 1} onClick={() => setInvoicePage(page => Math.max(1, page - 1))}>{language === 'ar' ? 'السابق' : 'Previous'}</Button>
+                <span>{visibleInvoicePage} / {invoicePageCount}</span>
+                <Button variant="outline" size="sm" disabled={visibleInvoicePage >= invoicePageCount} onClick={() => setInvoicePage(page => Math.min(invoicePageCount, page + 1))}>{language === 'ar' ? 'التالي' : 'Next'}</Button>
+              </div>
+            </div>}
             <Card>
               <CardContent className="p-0">
                 <div className="overflow-x-auto">
@@ -482,7 +497,7 @@ export const InvoicesPage = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredInvoices.map(inv => (
+                      {visibleInvoices.map(inv => (
                         <tr key={inv.id} className="border-t hover:bg-muted/30">
                           <td className="p-3">
                             <div className="flex items-center gap-2">
