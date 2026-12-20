@@ -80,6 +80,12 @@ class WAHAClient:
             params={"limit": limit, "downloadMedia": "false"},
         )
 
+    async def chat_message(self, session: str, chat_id: str, message_id: str):
+        return await self._request(
+            "GET", f"/api/{quote(session, safe='')}/chats/{quote(chat_id, safe='')}/messages/{quote(message_id, safe='')}",
+            params={"downloadMedia": "false"},
+        )
+
     async def mark_chat_read(self, session: str, chat_id: str):
         return await self._request(
             "POST", f"/api/{quote(session, safe='')}/chats/{quote(chat_id, safe='')}/messages/read",

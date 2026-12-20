@@ -124,6 +124,29 @@ def test_waha_client_reads_chat_list_and_updates_read_state(monkeypatch):
     assert calls[3] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/unread", {})
 
 
+def test_waha_missing_text_recovery_uses_exact_message_and_clears_false_media(monkeypatch):
+    message = {'id': 'local-1', 'branch_id': 'a', 'provider': 'waha',
+               'phone': '966501234567', 'waha_message_id': 'false_966501234567@c.us_ABC',
+               'type': 'text', 'body': '', 'media_id': 'bogus'}
+    collection = AsyncMock()
+    collection.find_one.return_value = message
+    collection.update_one.return_value.matched_count = 1
+    monkeypatch.setattr(whatsapp_mod, '_db', {'whatsapp_cloud_messages': collection})
+    monkeypatch.setattr(whatsapp_mod, '_require_bulk_whatsapp_access', lambda _: None)
+    monkeypatch.setattr(whatsapp_mod, '_assert_branch_access', lambda *_: None)
+    monkeypatch.setattr(whatsapp_mod, '_require_waha_branch', AsyncMock(return_value={
+        'waha_physical_session_id': 'session-a'}))
+    client = AsyncMock()
+    client.chat_message.return_value = (True, {'body': 'Recovered text'}, None)
+    monkeypatch.setattr(whatsapp_mod, 'WAHAClient', lambda: client)
+
+    result = run(whatsapp_mod.recover_cloud_inbox_message_text('local-1', {'is_admin': True}))
+    assert result['body'] == 'Recovered text'
+    client.chat_message.assert_awaited_once_with('session-a', '966501234567@c.us', message['waha_message_id'])
+    assert collection.update_one.call_args.args[1]['$set'] == {
+        'body': 'Recovered text', 'media_id': None, 'media_url': None}
+
+
 def test_waha_client_uses_dedicated_voice_contract(monkeypatch):
     captured = {}
 

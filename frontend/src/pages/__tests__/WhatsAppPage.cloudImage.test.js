@@ -267,6 +267,20 @@ test('shows a clear unavailable notice and explicitly recovers missing Whatsflow
   expect(whatsappAPI.recoverCloudInboxMessageText).toHaveBeenCalledWith('missing-text');
 });
 
+test('recovers missing WAHA text without trying to load a bogus attachment', async () => {
+  whatsappAPI.getCloudInboxThread.mockResolvedValue({ data: {
+    conversation: { ...conversation, provider: 'waha' },
+    messages: [{ id: 'waha-missing', provider: 'waha', waha_message_id: 'waha-1',
+      type: 'text', body: '', media_id: 'bogus-media', direction: 'inbound' }],
+  } });
+  const user = await renderOpenCloudThread();
+  expect(screen.getByText('نص الرسالة غير متاح')).toBeInTheDocument();
+  expect(screen.queryByText('[text]')).not.toBeInTheDocument();
+  expect(whatsappAPI.getCloudInboxMedia).not.toHaveBeenCalled();
+  await user.click(screen.getByTestId('recover-cloud-text-waha-missing'));
+  expect(whatsappAPI.recoverCloudInboxMessageText).toHaveBeenCalledWith('waha-missing');
+});
+
 test('syncs linked-phone replies only from the open Whatsflow thread', async () => {
   whatsappAPI.getCloudInboxThread.mockResolvedValue({
     data: {

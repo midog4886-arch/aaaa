@@ -4748,8 +4748,8 @@ async def receive_waha_webhook(tenant_slug: str, request: Request):
             await _db["whatsapp_cloud_messages"].insert_one(_archive_pending_fields({"id": str(uuid.uuid4()), "conversation_id": conversation_id,
                 "branch_id": config["branch_id"], "provider": "waha", "waha_message_id": message_id,
                 "direction": "inbound", "phone": phone, "type": kind, "body": body,
-                "media_id": (message.get("media") or {}).get("url") if isinstance(message.get("media"), dict) else message.get("mediaId"),
-                "media_url": (message.get("media") or {}).get("url") if isinstance(message.get("media"), dict) else None,
+                "media_id": ((message.get("media") or {}).get("url") if isinstance(message.get("media"), dict) else message.get("mediaId")) if kind in {"image", "audio", "video", "document"} else None,
+                "media_url": ((message.get("media") or {}).get("url") if isinstance(message.get("media"), dict) else None) if kind in {"image", "audio", "video", "document"} else None,
                 "mime_type": (message.get("media") or {}).get("mimetype") if isinstance(message.get("media"), dict) else message.get("mimetype") or message.get("mimeType"),
                 "filename": (message.get("media") or {}).get("filename") if isinstance(message.get("media"), dict) else None,
                 "status": "received", "unread": True,
@@ -7293,19 +7293,49 @@ async def recover_cloud_inbox_message_text(
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
     _assert_branch_access(current_user, message.get("branch_id"))
-    if message.get("provider") != "whatsflow":
-        raise HTTPException(status_code=400, detail="Text recovery is only available for Whatsflow")
-    if message.get("type") != "text" or message.get("media_id") or message.get("media_storage_id"):
+    provider = message.get("provider")
+    if provider not in {"whatsflow", "waha"}:
+        raise HTTPException(status_code=400, detail="Text recovery is unavailable for this provider")
+    if message.get("type") != "text" or message.get("media_storage_id") or (provider == "whatsflow" and message.get("media_id")):
         raise HTTPException(status_code=400, detail="Only text messages can be recovered")
     if isinstance(message.get("body"), str) and message["body"]:
         return {"success": True, "body": message["body"], "recovered": False}
     if message.get("view_once"):
         raise HTTPException(status_code=400, detail="View-once text cannot be recovered")
-    provider_message_id = message.get("provider_message_id")
+    provider_message_id = message.get("waha_message_id") if provider == "waha" else message.get("provider_message_id")
     if not isinstance(provider_message_id, str) or not provider_message_id:
         raise HTTPException(status_code=400, detail="Provider message ID is unavailable")
 
     branch_id = message.get("branch_id")
+    if provider == "waha":
+        config = await _require_waha_branch(branch_id)
+        chat_id = _waha_chat_id(message.get("phone") or "")
+        if not re.fullmatch(r'\d+@c\.us', chat_id):
+            raise HTTPException(status_code=409, detail="Phone chat identity is invalid")
+        ok, record, _ = await WAHAClient().chat_message(
+            config['waha_physical_session_id'], chat_id, provider_message_id
+        )
+        if not ok or not isinstance(record, dict):
+            raise HTTPException(status_code=502, detail="تعذر استرجاع النص من مزود واتساب")
+        text = record.get('text')
+        body = record.get('body') or (text.get('body') if isinstance(text, dict) else text if isinstance(text, str) else '')
+        if not isinstance(body, str) or not body.strip():
+            raise HTTPException(status_code=404, detail="Message text is unavailable in provider history")
+        result = await _db['whatsapp_cloud_messages'].update_one(
+            {'id': message_id, 'branch_id': branch_id, 'provider': 'waha',
+             'waha_message_id': provider_message_id,
+             '$or': [{'body': ''}, {'body': {'$exists': False}}, {'body': None}]},
+            {'$set': {'body': body, 'media_id': None, 'media_url': None}},
+        )
+        if not getattr(result, 'matched_count', 0):
+            current = await _db['whatsapp_cloud_messages'].find_one(
+                {'id': message_id, 'branch_id': branch_id, 'provider': 'waha',
+                 'waha_message_id': provider_message_id}, {'_id': 0, 'body': 1}
+            )
+            body = (current or {}).get('body')
+            if not isinstance(body, str) or not body:
+                raise HTTPException(status_code=409, detail="Message changed during text recovery")
+        return {'success': True, 'body': body, 'recovered': True}
     config = await _db["whatsapp_branch_configs"].find_one(
         {
             "branch_id": branch_id,

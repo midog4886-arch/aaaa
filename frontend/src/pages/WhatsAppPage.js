@@ -976,6 +976,7 @@ export default function WhatsAppPage() {
     };
     if (
       (!message?.media_id && !message?.media_storage_id)
+      || message.type === 'text'
       || !isCurrentMediaScope()
       || message.archive_status === 'deleted'
       || cloudDeletedMediaIdsRef.current.has(message.id)
@@ -1131,7 +1132,7 @@ export default function WhatsAppPage() {
         }
       }
       setCloudThread(currentConversation);
-      const mediaMessages = messages.filter(message => message.media_id || message.media_storage_id);
+      const mediaMessages = messages.filter(message => message.type !== 'text' && (message.media_id || message.media_storage_id));
       mediaMessages.forEach(message => {
         loadCloudMedia(message, branchKey, authScope, viewKey, conversationId);
       });
@@ -1380,7 +1381,7 @@ export default function WhatsAppPage() {
       const messages = response.data.messages || [];
       setCloudMessages(previous => [...new Map([...messages, ...previous].map(m => [m.id, m])).values()]
         .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '')));
-      messages.filter(m => m.media_id || m.media_storage_id).forEach(m => loadCloudMedia(
+      messages.filter(m => m.type !== 'text' && (m.media_id || m.media_storage_id)).forEach(m => loadCloudMedia(
         m, cloudBranchFilterRef.current, cloudAuthScope, cloudInboxViewRef.current, history.conversation,
       ));
     } catch (error) { toast.error(apiErrorMessage(error, t('تعذر تحميل الرسائل الأقدم', 'Could not load older messages'))); }
@@ -4380,12 +4381,12 @@ export default function WhatsAppPage() {
                           )}
                           {typeof message.body === 'string' && message.body ? (
                             <p className="text-2xl leading-9 whitespace-pre-wrap break-words">{message.body}</p>
-                          ) : message.type === 'text' && !message.media_id && !message.media_storage_id ? (
+                          ) : message.type === 'text' ? (
                             <div className="space-y-1">
                               <p className="text-sm text-muted-foreground">
                                 {t('نص الرسالة غير متاح', 'Message text unavailable')}
                               </p>
-                              {message.provider === 'whatsflow' && message.provider_message_id && !message.view_once && (
+                              {((message.provider === 'whatsflow' && message.provider_message_id) || (message.provider === 'waha' && message.waha_message_id)) && !message.view_once && (
                                 <Button
                                   type="button"
                                   variant="ghost"
@@ -4402,7 +4403,7 @@ export default function WhatsAppPage() {
                               )}
                             </div>
                           ) : <p className="text-sm text-muted-foreground">[{message.type}]</p>}
-                          {(message.media_id || message.media_storage_id) && (
+                          {message.type !== 'text' && (message.media_id || message.media_storage_id) && (
                             <div className="mt-2">
                               {archiveStatusText && (
                                 <div className="flex flex-wrap items-center gap-2 mb-1 text-xs">
