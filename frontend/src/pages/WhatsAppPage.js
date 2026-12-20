@@ -4163,7 +4163,9 @@ export default function WhatsAppPage() {
                                         ? Number(conversation.phone_unread_count || 0) > 0
                                           ? t('غير مقروءة على الجوال', 'Unread on phone')
                                           : t('مقروءة على الجوال', 'Read on phone')
-                                        : t('قراءة الجوال غير مؤكدة', 'Phone read state unknown')}
+                                        : Number.isInteger(conversation.recent_unread_count)
+                                          ? t(`${conversation.recent_unread_count} غير مقروءة في آخر 30 رسالة (تقدير)`, `${conversation.recent_unread_count} unread in the last 30 messages (estimate)`)
+                                          : t('قراءة الجوال غير مؤكدة', 'Phone read state unknown')}
                                     </Badge>
                                   )}
                                 </div>
@@ -4219,7 +4221,7 @@ export default function WhatsAppPage() {
                                    {formatCloudTimestamp(conversation.last_message_at, isRTL)}
                                  </span>
                                )}
-                              {conversation.unread_count > 0 && <Badge className="bg-green-600 text-sm" title={conversation.phone_mirrored && !conversation.phone_unread_known ? t('رسائل غير مقروءة وصلت للنظام؛ حالة الجوال غير مؤكدة', 'Unread messages received by the system; phone read state unknown') : undefined}>{conversation.unread_count}</Badge>}
+                              {conversation.unread_count > 0 && <Badge className="bg-green-600 text-sm" title={conversation.phone_mirrored && !conversation.phone_unread_known ? (Number.isInteger(conversation.recent_unread_count) ? t('تقدير من آخر 30 رسالة؛ العدد الكامل على الجوال غير مؤكد', 'Estimate from the last 30 messages; full phone count is unconfirmed') : t('رسائل غير مقروءة وصلت للنظام؛ حالة الجوال غير مؤكدة', 'Unread messages received by the system; phone read state unknown')) : undefined}>{conversation.unread_count}</Badge>}
                             </div>
                           </div>
                           </button>
@@ -4258,7 +4260,9 @@ export default function WhatsAppPage() {
                             ? cloudThread.phone_unread_count > 0
                               ? t(`${cloudThread.phone_unread_count} غير مقروءة حسب مزامنة الجوال`, `${cloudThread.phone_unread_count} unread in phone sync`)
                               : t('مقروءة حسب آخر مزامنة للجوال', 'Read in last phone sync')
-                            : t('حالة القراءة على الجوال غير مؤكدة', 'Phone read state unknown')}
+                            : Number.isInteger(cloudThread.recent_unread_count)
+                              ? t(`${cloudThread.recent_unread_count} غير مقروءة في آخر 30 رسالة (تقدير)`, `${cloudThread.recent_unread_count} unread in the last 30 messages (estimate)`)
+                              : t('حالة القراءة على الجوال غير مؤكدة', 'Phone read state unknown')}
                         </Badge>
                       )}
                       {cloudThread?.phone_mirrored && ['whatsflow', 'waha'].includes(cloudThread.provider) && cloudThread.phone_unread_known

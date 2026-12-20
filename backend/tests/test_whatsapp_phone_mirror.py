@@ -74,6 +74,25 @@ def test_waha_chat_snapshot_keeps_phone_read_evidence():
     assert 'unread_count' not in unknown
 
 
+def test_waha_recent_unread_requires_explicit_read_flags():
+    assert mod._waha_recent_unread_count([
+        {'fromMe': False, 'isRead': False, 'ack': 3},
+        {'fromMe': False, 'isRead': True, 'ack': 0},
+        {'fromMe': True, 'ack': 0},
+    ]) == 1
+    assert mod._waha_recent_unread_count([{'fromMe': False, 'ack': 2}]) == 1
+    assert mod._waha_recent_unread_count([{'fromMe': False, 'ack': -1}]) is None
+    assert mod._waha_recent_unread_count([]) is None
+
+
+def test_waha_nested_chat_unread_count_is_provider_evidence():
+    row = mod._waha_chat_snapshot_row('a', {
+        'id': '966500000001@c.us', '_chat': {'unreadCount': 4},
+    }, datetime.now(timezone.utc).isoformat())
+    assert row['phone_unread_known'] is True
+    assert row['unread_count'] == 4
+
+
 def test_waha_read_action_confirms_provider_snapshot(monkeypatch):
     before = {'id': 'a:966500000001', 'branch_id': 'a', 'provider': 'waha',
               'phone': '966500000001', 'remote_jid': '966500000001@c.us',

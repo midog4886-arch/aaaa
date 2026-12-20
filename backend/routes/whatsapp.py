@@ -5920,7 +5920,10 @@ def _waha_chat_snapshot_row(branch_id: str, row: dict, synced_at: str):
     chat_id = row.get('id') or row.get('chatId')
     if not isinstance(chat_id, str) or not re.fullmatch(r'\d+@c\.us', chat_id):
         return None
+    raw_chat = row.get('_chat') if isinstance(row.get('_chat'), dict) else {}
     unread = row.get('unreadCount')
+    if unread is None:
+        unread = raw_chat.get('unreadCount')
     if isinstance(unread, bool) or not isinstance(unread, int) or unread < -1:
         unread = None
     elif unread == -1:
@@ -5936,7 +5939,7 @@ def _waha_chat_snapshot_row(branch_id: str, row: dict, synced_at: str):
         'id': f'{branch_id}:{phone}', 'branch_id': branch_id, 'phone': phone,
         'remote_jid': chat_id, 'provider': 'waha', 'phone_mirrored': True,
         'phone_unread_known': unread is not None, 'phone_unread_count': unread,
-        'phone_synced_at': synced_at,
+        'phone_synced_at': synced_at, 'recent_unread_count': None,
     }
     if unread is not None:
         data['unread_count'] = unread
@@ -5950,6 +5953,34 @@ def _waha_chat_snapshot_row(branch_id: str, row: dict, synced_at: str):
     if last_at:
         data['last_message_at'] = last_at
     return data
+
+
+def _waha_recent_unread_count(messages):
+    """Estimate unread incoming messages when WAHA exposes usable read evidence."""
+    if not isinstance(messages, list) or not messages:
+        return None
+    count = 0
+    for message in messages:
+        if not isinstance(message, dict):
+            return None
+        if message.get('fromMe') is True:
+            continue
+        if message.get('fromMe') is not False:
+            return None
+        if isinstance(message.get('isRead'), bool):
+            unread = not message['isRead']
+        elif isinstance(message.get('isUnread'), bool):
+            unread = message['isUnread']
+        elif message.get('ackName') in {'READ', 'PLAYED'}:
+            unread = False
+        elif message.get('ackName') in {'PENDING', 'SERVER', 'DEVICE'}:
+            unread = True
+        elif type(message.get('ack')) is int and message['ack'] >= 0:
+            unread = message['ack'] < 3
+        else:
+            return None
+        count += int(unread)
+    return count
 
 
 async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
@@ -5979,6 +6010,23 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
     mapped = [item for row in rows if (item := _waha_chat_snapshot_row(branch_id, row, now))]
     if rows and not mapped:
         raise HTTPException(502, 'WAHA returned no phone-addressable chats')
+    unknown = [item for item in mapped if not item['phone_unread_known']]
+    if unknown:
+        semaphore = asyncio.Semaphore(8)
+
+        async def recover_recent_unread(item):
+            async with semaphore:
+                ok, messages, _ = await client.chat_messages(session, item['remote_jid'], limit=30)
+            if not ok:
+                return
+            count = _waha_recent_unread_count(messages)
+            if count is not None:
+                if count > 0:
+                    item['unread_count'] = count
+                item['recent_unread_count'] = count
+                item['recent_unread_limit'] = 30
+
+        await asyncio.gather(*(recover_recent_unread(item) for item in unknown))
     if mapped:
         await _db['whatsapp_cloud_conversations'].bulk_write([
             UpdateOne({'id': item['id'], 'branch_id': branch_id}, {
@@ -5994,6 +6042,7 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
         'synced_at': now, 'chats': len(mapped),
         'unread_chats': sum(1 for item in mapped if (item.get('phone_unread_count') or 0) > 0),
         'unknown_read_chats': sum(1 for item in mapped if not item['phone_unread_known']),
+        'recent_read_chats': sum(1 for item in mapped if 'recent_unread_count' in item),
         'excluded': len(rows) - len(mapped), 'partial': len(rows) >= 500,
     }
     await _db['whatsapp_phone_sync'].update_one(
