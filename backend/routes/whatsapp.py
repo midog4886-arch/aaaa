@@ -6218,7 +6218,7 @@ async def get_cloud_inbox_thread(
         conversation = await _campaign_conversation(conversation_id, current_user)
     _assert_branch_access(current_user, conversation.get("branch_id"))
     phone_history = None
-    if conversation.get('phone_mirrored'):
+    if conversation.get('phone_mirrored') and conversation.get('provider') == 'whatsflow':
         cloud_rows = await _db['whatsapp_cloud_messages'].find({
             'conversation_id': conversation_id, 'branch_id': conversation['branch_id'],
             'provider': 'whatsflow',
@@ -6262,7 +6262,7 @@ async def get_cloud_inbox_thread(
     )
     if phone_history:
         _refresh_phone_snapshot_in_background(conversation['branch_id'])
-    if not conversation.get('phone_mirrored'):
+    if not (conversation.get('phone_mirrored') and conversation.get('provider') == 'whatsflow'):
         await _mark_cloud_inbound_read(
             conversation_id, conversation.get("branch_id") or "", cloud_messages,
             provider=None, fetched_complete=fetched_complete,

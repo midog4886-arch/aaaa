@@ -13,6 +13,7 @@ jest.mock('../../services/api', () => ({
     getTargetCount: jest.fn(),
     getCloudInboxConversations: jest.fn(),
     getCloudInboxThread: jest.fn(),
+    getClassReminderSuppressions: jest.fn(),
     markCloudPhoneRead: jest.fn(),
     syncCloudInboxPhoneReplies: jest.fn(),
     syncCloudPhoneBranch: jest.fn(),
@@ -30,7 +31,7 @@ jest.mock('../../services/api', () => ({
   membersAPI: {
     lookupByPhone: jest.fn(),
   },
-  activitiesAPI: {},
+  activitiesAPI: { getAll: jest.fn() },
   messagesAPI: {},
   pushNotificationsAPI: {},
   levelsAPI: {},
@@ -65,7 +66,7 @@ jest.mock('sonner', () => ({
   },
 }));
 
-const { branchesAPI, membersAPI, whatsappAPI } = require('../../services/api');
+const { activitiesAPI, branchesAPI, membersAPI, whatsappAPI } = require('../../services/api');
 const { toast } = require('sonner');
 let objectUrlCounter = 0;
 
@@ -126,6 +127,8 @@ beforeEach(() => {
   whatsappAPI.getCloudInboxThread.mockResolvedValue({
     data: { conversation, messages: [] },
   });
+  whatsappAPI.getClassReminderSuppressions.mockResolvedValue({ data: [] });
+  activitiesAPI.getAll.mockResolvedValue({ data: [] });
   whatsappAPI.syncCloudInboxPhoneReplies.mockResolvedValue({
     data: {
       success: true,
@@ -223,6 +226,20 @@ test('shows chat history while phone read confirmation is still pending', async 
   expect(await screen.findByText('رسالة ظاهرة')).toBeInTheDocument();
   expect(whatsappAPI.markCloudPhoneRead).toHaveBeenCalledTimes(1);
   await act(async () => readConfirmation.resolve({ data: { confirmed: true } }));
+});
+
+test('does not request unsupported phone read synchronization for a WAHA chat', async () => {
+  whatsappAPI.getCloudInboxThread.mockResolvedValue({ data: {
+    conversation: { ...conversation, provider: 'waha', phone_mirrored: true,
+      unread_count: 1, phone_unread_known: true, phone_unread_count: 1 },
+    messages: [{ id: 'waha-message', body: 'رسالة واتساب', direction: 'inbound',
+      type: 'text', created_at: '2026-01-01T12:00:00Z' }],
+  } });
+  const user = await renderCloudInbox();
+  await user.click(screen.getByRole('button', { name: /أحمد/ }));
+  expect(await screen.findByText('رسالة واتساب')).toBeInTheDocument();
+  expect(whatsappAPI.markCloudPhoneRead).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 test('shows a clear unavailable notice and explicitly recovers missing Whatsflow text', async () => {

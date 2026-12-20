@@ -8532,9 +8532,14 @@ async def quick_attendance(
         raise HTTPException(status_code=404, detail="النشاط غير موجود")
     
     today = datetime.now(timezone(timedelta(hours=3))).strftime("%Y-%m-%d")
-    from routes.attendance import enforce_attendance_window, enforce_session_cap
+    from routes.attendance import (
+        enforce_attendance_window, enforce_session_cap,
+        get_member_schedule_days, apply_off_schedule_end_shift,
+    )
     await enforce_attendance_window(member["id"], activity_id, today, current_user)
     await enforce_session_cap(member["id"], activity_id, today)
+    schedule_days = await get_member_schedule_days(member["id"], activity_id)
+    off_schedule = bool(schedule_days and datetime.strptime(today, "%Y-%m-%d").strftime("%A").lower() not in schedule_days)
     now_time = datetime.now(timezone.utc).strftime("%H:%M")
     
     has_active_subscription = False
@@ -8664,10 +8669,15 @@ async def quick_attendance(
         "date": today,
         "status": "present",
         "check_in_time": now_time,
-        "notes": "تسجيل سريع",
+        "notes": "تسجيل سريع (خارج الموعد)" if off_schedule else "تسجيل سريع",
         "recorded_by": current_user["user_id"],
         "created_at": datetime.now(timezone.utc).isoformat()
     }
+    if off_schedule:
+        record_doc["off_schedule"] = True
+        shift = await apply_off_schedule_end_shift(member["id"], activity_id, today, schedule_days)
+        if shift:
+            record_doc["end_shift_from"], record_doc["end_shift_to"] = shift
     
     await db.attendance.insert_one(record_doc)
 

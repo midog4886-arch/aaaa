@@ -413,7 +413,9 @@ export default function AttendancePage() {
       if (res.data.already_recorded) {
         toast.info(t('تم تسجيل الحضور مسبقاً', 'Already recorded'));
       } else {
-        toast.success(res.data.message);
+        toast.success(res.data.record?.off_schedule
+          ? t('تم تسجيل الحضور خارج أيام الجدول واحتساب الحصة', 'Attendance recorded outside the schedule and the session was counted')
+          : res.data.message);
         // Update the search result to show new attendance
         setQuickSearchResult(prev => ({
           ...prev,
@@ -1173,6 +1175,7 @@ export default function AttendancePage() {
                       {quickSearchResult.today_attendance.map((att, idx) => (
                         <Badge key={idx} className="bg-blue-100 text-blue-700">
                           ✓ {att.activity_name} - {att.check_in_time}
+                          {att.off_schedule && ` · ${t('خارج أيام الجدول', 'Outside schedule days')}`}
                         </Badge>
                       ))}
                     </div>

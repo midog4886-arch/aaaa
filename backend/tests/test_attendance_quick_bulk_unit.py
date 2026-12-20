@@ -127,6 +127,7 @@ def db(monkeypatch):
     # Eligibility is tested with actual guards in test_attendance_window_and_member_identity.
     monkeypatch.setattr(attendance, "enforce_attendance_window", eligible)
     monkeypatch.setattr(attendance, "enforce_session_cap", eligible)
+    monkeypatch.setattr(attendance, "db", fdb)
 
     async def _noop_push(*a, **k):
         return None
@@ -170,6 +171,31 @@ def test_quick_stamps_member_branch_for_regular(db):
     assert rec["branch_id"] == "b-member"
     assert rec["status"] == "present"
     assert rec["recorded_by"] == "u1"
+
+
+def test_quick_records_off_schedule_session(db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from routes import attendance
+
+    today = datetime.now(timezone(timedelta(hours=3))).strftime("%A").lower()
+    other_day = next(day for day in ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday") if day != today)
+
+    async def scheduled_days(*args):
+        return [other_day]
+
+    async def shift_end(*args):
+        return ("2099-12-31", "2099-12-30")
+
+    monkeypatch.setattr(attendance, "get_member_schedule_days", scheduled_days)
+    monkeypatch.setattr(attendance, "apply_off_schedule_end_shift", shift_end)
+    db.members.docs.append(_member())
+    db.activities.docs.append(_activity())
+
+    out = run(server.quick_attendance("1001", "act1", user()))
+
+    assert out["record"]["off_schedule"] is True
+    assert "خارج الموعد" in out["record"]["notes"]
+    assert out["record"]["end_shift_to"] == "2099-12-30"
 
 
 def test_quick_vip_stamps_scanner_branch(db):

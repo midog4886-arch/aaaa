@@ -1105,7 +1105,8 @@ export default function WhatsAppPage() {
         setPhoneHistory(null);
         setCloudMessages(messages);
       }
-      const readFingerprint = phoneConversation?.phone_mirrored
+      const supportsPhoneReadSync = phoneConversation?.phone_mirrored && phoneConversation?.provider === 'whatsflow';
+      const readFingerprint = supportsPhoneReadSync
         ? `${conversationId}:${phoneConversation.phone_last_message_key?.id || ''}:${phoneConversation.phone_unread_count}`
         : null;
       const recentReadAttempt = polling && phoneReadAttemptRef.current?.fingerprint === readFingerprint
@@ -1113,7 +1114,7 @@ export default function WhatsAppPage() {
       const pendingReadCount = phoneConversation?.phone_unread_known
         ? Number(phoneConversation.phone_unread_count || 0)
         : Number(phoneConversation?.unread_count || 0);
-      if (phoneConversation?.phone_mirrored && pendingReadCount > 0 && !recentReadAttempt) {
+      if (supportsPhoneReadSync && pendingReadCount > 0 && !recentReadAttempt) {
         phoneReadAttemptRef.current = { fingerprint: readFingerprint, at: Date.now() };
         try {
           const readResult = await whatsappAPI.markCloudPhoneRead(conversationId);
@@ -4258,7 +4259,7 @@ export default function WhatsAppPage() {
                             : t('حالة القراءة على الجوال غير مؤكدة', 'Phone read state unknown')}
                         </Badge>
                       )}
-                      {cloudThread?.phone_mirrored && cloudThread.phone_unread_known
+                      {cloudThread?.phone_mirrored && cloudThread.provider === 'whatsflow' && cloudThread.phone_unread_known
                         && Number(cloudThread.phone_unread_count || 0) === 0 && (
                         <Button type="button" variant="outline" size="sm"
                           onClick={handleMarkPhoneUnread} disabled={markingPhoneUnread}>
