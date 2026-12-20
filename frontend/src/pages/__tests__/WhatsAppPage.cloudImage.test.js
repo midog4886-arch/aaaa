@@ -228,17 +228,18 @@ test('shows chat history while phone read confirmation is still pending', async 
   await act(async () => readConfirmation.resolve({ data: { confirmed: true } }));
 });
 
-test('does not request unsupported phone read synchronization for a WAHA chat', async () => {
+test('requests phone read synchronization for a mirrored WAHA chat', async () => {
   whatsappAPI.getCloudInboxThread.mockResolvedValue({ data: {
     conversation: { ...conversation, provider: 'waha', phone_mirrored: true,
       unread_count: 1, phone_unread_known: true, phone_unread_count: 1 },
     messages: [{ id: 'waha-message', body: 'رسالة واتساب', direction: 'inbound',
       type: 'text', created_at: '2026-01-01T12:00:00Z' }],
   } });
+  whatsappAPI.markCloudPhoneRead.mockResolvedValue({ data: { confirmed: true } });
   const user = await renderCloudInbox();
   await user.click(screen.getByRole('button', { name: /أحمد/ }));
   expect(await screen.findByText('رسالة واتساب')).toBeInTheDocument();
-  expect(whatsappAPI.markCloudPhoneRead).not.toHaveBeenCalled();
+  expect(whatsappAPI.markCloudPhoneRead).toHaveBeenCalledWith(conversation.id);
   expect(toast.error).not.toHaveBeenCalled();
 });
 

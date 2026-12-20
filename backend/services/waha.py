@@ -67,6 +67,24 @@ class WAHAClient:
             "GET", f"/api/{quote(session, safe='')}/lids/{quote(lid, safe='')}"
         )
 
+    async def chats(self, session: str, *, limit: int = 100, offset: int = 0):
+        return await self._request(
+            "GET", f"/api/{quote(session, safe='')}/chats",
+            params={"limit": limit, "offset": offset,
+                    "sortBy": "messageTimestamp", "sortOrder": "desc"},
+        )
+
+    async def mark_chat_read(self, session: str, chat_id: str):
+        return await self._request(
+            "POST", f"/api/{quote(session, safe='')}/chats/{quote(chat_id, safe='')}/messages/read",
+            json={},
+        )
+
+    async def mark_chat_unread(self, session: str, chat_id: str):
+        return await self._request(
+            "POST", f"/api/{quote(session, safe='')}/chats/{quote(chat_id, safe='')}/unread",
+        )
+
     async def send_text(self, session: str, chat_id: str, text: str):
         return await self._request("POST", "/api/sendText", json={
             "session": session, "chatId": chat_id, "text": text,

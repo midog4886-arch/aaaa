@@ -1105,7 +1105,7 @@ export default function WhatsAppPage() {
         setPhoneHistory(null);
         setCloudMessages(messages);
       }
-      const supportsPhoneReadSync = phoneConversation?.phone_mirrored && phoneConversation?.provider === 'whatsflow';
+      const supportsPhoneReadSync = phoneConversation?.phone_mirrored && ['whatsflow', 'waha'].includes(phoneConversation?.provider);
       const readFingerprint = supportsPhoneReadSync
         ? `${conversationId}:${phoneConversation.phone_last_message_key?.id || ''}:${phoneConversation.phone_unread_count}`
         : null;
@@ -4075,7 +4075,9 @@ export default function WhatsAppPage() {
                       <Button variant="outline" onClick={handleSyncPhoneBranch}
                         disabled={syncingPhoneBranch || cloudBranchFilter === 'all'}>
                         <RefreshCcw className={`w-4 h-4 me-2 ${syncingPhoneBranch ? 'animate-spin' : ''}`} />
-                        {t('مزامنة الرسائل والقراءة مع الجوال', 'Sync phone messages and unread state')}
+                        {phoneSync?.provider === 'waha'
+                          ? t('مزامنة المحادثات وحالة القراءة', 'Sync chats and unread state')
+                          : t('مزامنة الرسائل والقراءة مع الجوال', 'Sync phone messages and unread state')}
                       </Button>
                     ) : (
                       <Button variant="outline" onClick={() => loadCloudConversations()}>
@@ -4084,7 +4086,7 @@ export default function WhatsAppPage() {
                       </Button>
                     )}
                     {phoneSync && <span className="text-xs text-muted-foreground">
-                      {t(`كل محادثات الجوال · ${phoneSync.chats} محادثة · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} ظاهرة غير مقروءة`, `All phone chats · ${phoneSync.chats} chats · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} shown unread`)}
+                      {t(`${phoneSync.partial ? 'أحدث محادثات الجوال' : 'محادثات الجوال'} · ${phoneSync.chats} محادثة · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} ظاهرة غير مقروءة`, `${phoneSync.partial ? 'Recent phone chats' : 'Phone chats'} · ${phoneSync.chats} chats · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} shown unread`)}
                       <span className="block font-medium" title={phoneSync.synced_at || ''}>
                         {phoneSync.synced_at
                           ? t(`آخر مزامنة للجوال: ${new Date(phoneSync.synced_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' })}`, `Last phone sync: ${new Date(phoneSync.synced_at).toLocaleString('en-US', { timeZone: 'Asia/Riyadh' })}`)
@@ -4097,8 +4099,8 @@ export default function WhatsAppPage() {
                   </div>
                   {phoneSyncSupported ? <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
                     {t(
-                      'فتح المحادثة هنا يعلّمها كمقروءة على الجوال عند تأكيد المزود، ويمكنك إعادتها كغير مقروءة من داخلها. زر المزامنة يجلب حالة كل المحادثات من الجوال. «تحتاج ردًا» تتبع الرسائل الواردة التي لم يُرسل لها رد.',
-                      'Opening a chat here marks it read on the phone once confirmed by the provider. You can mark it unread again inside the chat. Sync fetches every chat’s phone state. “Needs reply” tracks inbound messages without a reply.'
+                      'فتح المحادثة هنا يعلّمها كمقروءة على الجوال عند تأكيد المزود، ويمكنك إعادتها كغير مقروءة من داخلها. زر المزامنة يحدّث المحادثات وحالة قراءتها من الجوال. «تحتاج ردًا» تتبع الرسائل الواردة التي لم يُرسل لها رد.',
+                      'Opening a chat here marks it read on the phone once confirmed by the provider. You can mark it unread again inside the chat. Sync updates phone chats and their unread state. “Needs reply” tracks inbound messages without a reply.'
                     )}
                   </p> : <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
                     {t('يعرض WAHA الرسائل التي وصلت للنظام عبر الاتصال المباشر. مزامنة سجل الجوال وحالة قراءته غير متاحة لهذا المزود.', 'WAHA shows messages received by the system connection. Full phone history and phone read-state synchronization are unavailable for this provider.')}
@@ -4259,7 +4261,7 @@ export default function WhatsAppPage() {
                             : t('حالة القراءة على الجوال غير مؤكدة', 'Phone read state unknown')}
                         </Badge>
                       )}
-                      {cloudThread?.phone_mirrored && cloudThread.provider === 'whatsflow' && cloudThread.phone_unread_known
+                      {cloudThread?.phone_mirrored && ['whatsflow', 'waha'].includes(cloudThread.provider) && cloudThread.phone_unread_known
                         && Number(cloudThread.phone_unread_count || 0) === 0 && (
                         <Button type="button" variant="outline" size="sm"
                           onClick={handleMarkPhoneUnread} disabled={markingPhoneUnread}>

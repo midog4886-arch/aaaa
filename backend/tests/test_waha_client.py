@@ -92,6 +92,35 @@ def test_waha_client_logs_out_only_the_named_session(monkeypatch):
     assert "json" not in captured
 
 
+def test_waha_client_reads_chat_list_and_updates_read_state(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return []
+
+    class Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): pass
+        async def request(self, method, url, headers, **kwargs):
+            calls.append((method, url, kwargs))
+            return Response()
+
+    monkeypatch.setattr("services.waha.httpx.AsyncClient", lambda **_: Client())
+    client = WAHAClient("https://waha.example", "secret")
+    run(client.chats("branch one", limit=100, offset=20))
+    run(client.mark_chat_read("branch one", "966501234567@c.us"))
+    run(client.mark_chat_unread("branch one", "966501234567@c.us"))
+
+    assert calls[0] == ("GET", "https://waha.example/api/branch%20one/chats", {
+        "params": {"limit": 100, "offset": 20,
+                   "sortBy": "messageTimestamp", "sortOrder": "desc"}})
+    assert calls[1] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages/read", {"json": {}})
+    assert calls[2] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/unread", {})
+
+
 def test_waha_client_uses_dedicated_voice_contract(monkeypatch):
     captured = {}
 

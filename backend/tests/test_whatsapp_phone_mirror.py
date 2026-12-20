@@ -58,6 +58,44 @@ def test_lid_zero_is_unknown_not_proof_of_phone_read():
     assert mirror.unread_value({'remoteJid': '123@lid', 'unreadCount': 2}) == 2
 
 
+def test_waha_chat_snapshot_keeps_phone_read_evidence():
+    now = datetime.now(timezone.utc).isoformat()
+    row = mod._waha_chat_snapshot_row('a', {
+        'id': '966500000001@c.us', 'name': 'Ahmed', 'unreadCount': -1,
+        'lastMessage': {'timestamp': 1760000000, 'body': 'Hello', 'fromMe': False},
+    }, now)
+    assert row['id'] == 'a:966500000001'
+    assert row['phone_unread_known'] is True
+    assert row['phone_unread_count'] == row['unread_count'] == 1
+    assert row['last_message'] == 'Hello'
+    assert mod._waha_chat_snapshot_row('a', {'id': '123@g.us', 'unreadCount': 1}, now) is None
+    unknown = mod._waha_chat_snapshot_row('a', {'id': '966500000001@c.us'}, now)
+    assert unknown['phone_unread_known'] is False
+    assert 'unread_count' not in unknown
+
+
+def test_waha_read_action_confirms_provider_snapshot(monkeypatch):
+    before = {'id': 'a:966500000001', 'branch_id': 'a', 'provider': 'waha',
+              'phone': '966500000001', 'remote_jid': '966500000001@c.us',
+              'phone_mirrored': True, 'phone_unread_known': True, 'phone_unread_count': 2}
+    after = {**before, 'phone_unread_count': 0}
+    conversations = AsyncMock()
+    conversations.find_one.side_effect = [before, after]
+    monkeypatch.setattr(mod, '_db', {'whatsapp_cloud_conversations': conversations})
+    monkeypatch.setattr(mod, '_require_bulk_whatsapp_access', lambda _: None)
+    monkeypatch.setattr(mod, '_assert_branch_access', lambda *_: None)
+    monkeypatch.setattr(mod, '_require_waha_branch', AsyncMock(return_value={'waha_physical_session_id': 'a-session'}))
+    monkeypatch.setattr(mod, '_refresh_waha_chat_snapshot', AsyncMock(return_value={}))
+    client = AsyncMock()
+    client.mark_chat_read.return_value = (True, {'ids': ['message-1']}, None)
+    monkeypatch.setattr(mod, 'WAHAClient', lambda: client)
+
+    result = run(mod.mark_cloud_phone_chat_read(before['id'], {'is_admin': True}))
+
+    assert result['confirmed'] is True
+    client.mark_chat_read.assert_awaited_once_with('a-session', '966500000001@c.us')
+
+
 def test_snapshot_preserves_existing_messages_and_scopes_bulk_writes():
     messages = MagicMock()
     messages.create_index = AsyncMock()
@@ -351,7 +389,7 @@ def test_phone_sync_denies_other_branch_before_provider_call(monkeypatch):
 def test_opening_mirrored_thread_does_not_mark_phone_messages_read(monkeypatch):
     conversation = {
         'id': 'a:123@lid', 'branch_id': 'a', 'remote_jid': '123@lid',
-        'phone_mirrored': True, 'read_only_chat': True, 'unread_count': 2,
+        'phone_mirrored': True, 'provider': 'whatsflow', 'read_only_chat': True, 'unread_count': 2,
     }
     db = {
         'whatsapp_cloud_conversations': AsyncMock(),

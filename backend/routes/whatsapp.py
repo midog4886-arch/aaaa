@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query,
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pymongo.errors import DuplicateKeyError
-from pymongo import ReturnDocument
+from pymongo import ReturnDocument, UpdateOne
 from .common import get_current_user
 from utils.auth import (
     require_branch_scope,
@@ -5913,6 +5913,95 @@ async def _phone_client(branch_id):
     return client
 
 
+def _waha_chat_snapshot_row(branch_id: str, row: dict, synced_at: str):
+    """Keep only phone-addressable chats and provider-confirmed unread counts."""
+    if not isinstance(row, dict):
+        return None
+    chat_id = row.get('id') or row.get('chatId')
+    if not isinstance(chat_id, str) or not re.fullmatch(r'\d+@c\.us', chat_id):
+        return None
+    unread = row.get('unreadCount')
+    if isinstance(unread, bool) or not isinstance(unread, int) or unread < -1:
+        unread = None
+    elif unread == -1:
+        unread = 1
+    phone = chat_id.split('@')[0]
+    last = row.get('lastMessage') if isinstance(row.get('lastMessage'), dict) else {}
+    timestamp = last.get('timestamp') or row.get('timestamp')
+    try:
+        last_at = datetime.fromtimestamp(int(timestamp), timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        last_at = None
+    data = {
+        'id': f'{branch_id}:{phone}', 'branch_id': branch_id, 'phone': phone,
+        'remote_jid': chat_id, 'provider': 'waha', 'phone_mirrored': True,
+        'phone_unread_known': unread is not None, 'phone_unread_count': unread,
+        'phone_synced_at': synced_at,
+    }
+    if unread is not None:
+        data['unread_count'] = unread
+    name = row.get('name')
+    if isinstance(name, str) and name.strip() and '@lid' not in name:
+        data['contact_name'] = name.strip()
+    if last:
+        body = last.get('body') or last.get('text')
+        data['last_message'] = body if isinstance(body, str) and body else f"[{last.get('type') or 'message'}]"
+        data['last_direction'] = 'outbound' if last.get('fromMe') else 'inbound'
+    if last_at:
+        data['last_message_at'] = last_at
+    return data
+
+
+async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
+    previous = await _db['whatsapp_phone_sync'].find_one(
+        {'branch_id': branch_id, 'provider': 'waha'}, {'_id': 0}
+    )
+    if previous and not force:
+        try:
+            if (datetime.now(timezone.utc) - datetime.fromisoformat(previous['synced_at'])).total_seconds() < 30:
+                return previous
+        except (KeyError, TypeError, ValueError):
+            pass
+    config = await _require_waha_branch(branch_id)
+    session = config['waha_physical_session_id']
+    client = WAHAClient()
+    if not client.configured:
+        raise HTTPException(409, 'WAHA is not configured')
+    rows = []
+    for offset in range(0, 500, 100):
+        ok, page, _ = await client.chats(session, limit=100, offset=offset)
+        if not ok or not isinstance(page, list):
+            raise HTTPException(502, 'Could not load phone chats from WAHA')
+        rows.extend(page)
+        if len(page) < 100:
+            break
+    now = datetime.now(timezone.utc).isoformat()
+    mapped = [item for row in rows if (item := _waha_chat_snapshot_row(branch_id, row, now))]
+    if rows and not mapped:
+        raise HTTPException(502, 'WAHA returned no phone-addressable chats')
+    if mapped:
+        await _db['whatsapp_cloud_conversations'].bulk_write([
+            UpdateOne({'id': item['id'], 'branch_id': branch_id}, {
+                '$set': {key: value for key, value in item.items() if key != 'id'},
+                '$setOnInsert': {'id': item['id'], 'created_at': now,
+                                 **({} if 'contact_name' in item else {'contact_name': item['phone']}),
+                                 **({} if 'last_message_at' in item else {'last_message_at': now}),
+                                 **({'unread_count': 0} if 'unread_count' not in item else {})},
+            }, upsert=True) for item in mapped
+        ], ordered=False)
+    state = {
+        'branch_id': branch_id, 'provider': 'waha', 'enabled': True,
+        'synced_at': now, 'chats': len(mapped),
+        'unread_chats': sum(1 for item in mapped if (item.get('phone_unread_count') or 0) > 0),
+        'unknown_read_chats': sum(1 for item in mapped if not item['phone_unread_known']),
+        'excluded': len(rows) - len(mapped), 'partial': len(rows) >= 500,
+    }
+    await _db['whatsapp_phone_sync'].update_one(
+        {'branch_id': branch_id}, {'$set': state}, upsert=True
+    )
+    return state
+
+
 _phone_snapshot_locks = {}
 _phone_snapshot_refresh_tasks = {}
 _phone_history_refresh_tasks = {}
@@ -5932,6 +6021,26 @@ def _refresh_phone_snapshot_in_background(branch_id):
             await _refresh_phone_snapshot(branch_id)
         except Exception:
             logger.exception("Background phone chat refresh failed for branch %s", branch_id)
+
+    task = asyncio.create_task(refresh())
+    _phone_snapshot_refresh_tasks[key] = task
+    task.add_done_callback(
+        lambda done: _phone_snapshot_refresh_tasks.pop(key, None)
+        if _phone_snapshot_refresh_tasks.get(key) is done else None
+    )
+
+
+def _refresh_waha_snapshot_in_background(branch_id):
+    key = (get_current_tenant_slug(), branch_id, 'waha')
+    task = _phone_snapshot_refresh_tasks.get(key)
+    if task and not task.done():
+        return
+
+    async def refresh():
+        try:
+            await _refresh_waha_chat_snapshot(branch_id)
+        except Exception:
+            logger.exception("Background WAHA chat refresh failed for branch %s", branch_id)
 
     task = asyncio.create_task(refresh())
     _phone_snapshot_refresh_tasks[key] = task
@@ -5976,6 +6085,8 @@ async def _refresh_phone_snapshot(branch_id, force=False):
     lock = _phone_snapshot_locks.setdefault(lock_key, asyncio.Lock())
     async with lock:
         previous = await _db['whatsapp_phone_sync'].find_one({'branch_id': branch_id}, {'_id': 0})
+        if previous and previous.get('provider') == 'waha':
+            previous = None
         if not force and previous:
             try:
                 if (datetime.now(timezone.utc) - datetime.fromisoformat(previous['synced_at'])).total_seconds() < 30:
@@ -6009,6 +6120,10 @@ async def _refresh_phone_snapshot(branch_id, force=False):
 async def enable_phone_mirror(branch_id: str, current_user: dict = Depends(get_current_user)):
     _require_bulk_whatsapp_access(current_user)
     _assert_branch_access(current_user, branch_id)
+    config = await _get_branch_cloud_config(branch_id)
+    if _branch_provider(config) == 'waha':
+        snapshot = await _refresh_waha_chat_snapshot(branch_id, force=True)
+        return {'success': True, **snapshot}
     snapshot = await _refresh_phone_snapshot(branch_id, force=True)
     return {'success': True, **snapshot}
 
@@ -6058,19 +6173,33 @@ async def list_cloud_inbox_conversations(
     effective_branch = resolve_branch_filter(current_user, branch_filter)
     scope_query = {"branch_id": effective_branch} if effective_branch else {}
     phone_snapshot = None
+    waha_snapshot = None
     phone_sync_supported = False
     if effective_branch:
         branch_config = await _db['whatsapp_branch_configs'].find_one(
             {'branch_id': effective_branch}, {'_id': 0, 'provider': 1, 'enabled': 1}
         )
-        phone_sync_supported = bool(
-            branch_config and _branch_provider(branch_config) == 'whatsflow'
-            and branch_config.get('enabled')
-        )
-        phone_snapshot = await _db['whatsapp_phone_sync'].find_one({'branch_id': effective_branch, 'enabled': True}, {'_id': 0})
-        if phone_snapshot:
-            _refresh_phone_snapshot_in_background(effective_branch)
-            scope_query['phone_snapshot'] = phone_snapshot['snapshot']
+        provider = _branch_provider(branch_config)
+        phone_sync_supported = bool(branch_config and provider in {'whatsflow', 'waha'} and branch_config.get('enabled'))
+        if provider == 'waha' and phone_sync_supported:
+            waha_snapshot = await _db['whatsapp_phone_sync'].find_one(
+                {'branch_id': effective_branch, 'provider': 'waha'}, {'_id': 0}
+            )
+            if waha_snapshot:
+                _refresh_waha_snapshot_in_background(effective_branch)
+            else:
+                try:
+                    waha_snapshot = await _refresh_waha_chat_snapshot(effective_branch)
+                except HTTPException:
+                    pass
+        else:
+            phone_snapshot = await _db['whatsapp_phone_sync'].find_one(
+                {'branch_id': effective_branch, 'enabled': True, 'snapshot': {'$exists': True},
+                 'provider': {'$ne': 'waha'}}, {'_id': 0}
+            )
+            if phone_snapshot:
+                _refresh_phone_snapshot_in_background(effective_branch)
+                scope_query['phone_snapshot'] = phone_snapshot['snapshot']
     # The focused needs-reply view must see its bounded backfill before its
     # materialized predicate runs.  Other polling views run it concurrently so
     # a legacy migration never serializes the cloud/campaign reads.
@@ -6201,7 +6330,7 @@ async def list_cloud_inbox_conversations(
         "conversations": rows,
         "unread_count": unread_count,
         **({'phone_sync_supported': phone_sync_supported} if effective_branch else {}),
-        **({'phone_sync': {**phone_snapshot, 'visible_unread_chats': unread_count}} if phone_snapshot else {}),
+        **({'phone_sync': {**(phone_snapshot or waha_snapshot), 'visible_unread_chats': unread_count}} if (phone_snapshot or waha_snapshot) else {}),
         "needs_reply_count": int(needs_reply_count or 0),
     }
 
@@ -6292,6 +6421,27 @@ async def _set_phone_chat_read_state(conversation_id: str, current_user: dict, r
         raise HTTPException(404, 'Conversation not found')
     branch_id = conversation['branch_id']
     _assert_branch_access(current_user, branch_id)
+    if conversation.get('provider') == 'waha' and conversation.get('phone_mirrored'):
+        config = await _require_waha_branch(branch_id)
+        chat_id = conversation.get('remote_jid') or _waha_chat_id(conversation.get('phone') or '')
+        if not re.fullmatch(r'\d+@c\.us', chat_id):
+            raise HTTPException(409, 'Phone chat identity is invalid')
+        client = WAHAClient()
+        if read:
+            ok, _, _ = await client.mark_chat_read(config['waha_physical_session_id'], chat_id)
+        else:
+            ok, _, _ = await client.mark_chat_unread(config['waha_physical_session_id'], chat_id)
+        if not ok:
+            raise HTTPException(502, 'Phone read update was rejected by WAHA')
+        try:
+            await _refresh_waha_chat_snapshot(branch_id, force=True)
+        except HTTPException:
+            pass
+        current = await conversations.find_one({'id': conversation_id, 'branch_id': branch_id}, {'_id': 0})
+        known = bool(current and current.get('phone_unread_known'))
+        confirmed = known and ((int(current.get('phone_unread_count') or 0) == 0) if read
+                               else (int(current.get('phone_unread_count') or 0) > 0))
+        return {'accepted': True, 'confirmed': confirmed, 'conversation': current or conversation}
     if not conversation.get('phone_mirrored') or conversation.get('provider') != 'whatsflow':
         raise HTTPException(409, 'Phone read synchronization is unavailable for this chat')
 

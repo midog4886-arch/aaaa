@@ -225,7 +225,7 @@ async def store_snapshot(db, branch_id, rows, build_message, recover_unread=Fals
             for conversation_id, count in recovered_counts.items()
         ], ordered=False)
     state = {
-        'enabled': True, 'snapshot': token, 'synced_at': now, 'chats': len(operations),
+        'enabled': True, 'provider': 'whatsflow', 'snapshot': token, 'synced_at': now, 'chats': len(operations),
         'unread_chats': unread_chats, 'excluded': excluded,
         'unknown_read_chats': unknown_read_chats,
     }
