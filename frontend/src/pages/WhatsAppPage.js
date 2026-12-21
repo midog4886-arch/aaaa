@@ -3998,7 +3998,7 @@ export default function WhatsAppPage() {
                         size="sm"
                         onClick={() => setCloudInboxView('unread')}
                       >
-                        {t('غير مقروءة', 'Unread')}
+                        {phoneSync?.provider === 'waha' ? t('لم تُفتح هنا', 'Not opened here') : t('غير مقروءة', 'Unread')}
                         {cloudUnreadCount > 0 && (
                           <Badge variant="destructive" className="text-xs px-1.5 py-0.5 ms-1">
                             {cloudUnreadCount}
@@ -4051,7 +4051,9 @@ export default function WhatsAppPage() {
                   <CardTitle className="flex items-center gap-2">
                     <MessageCircle className="w-5 h-5 text-green-600" />
                       {cloudInboxView === 'unread'
-                        ? t('المحادثات غير المقروءة', 'Unread conversations')
+                        ? phoneSync?.provider === 'waha'
+                          ? t('رسائل لم تُفتح في النظام', 'Messages not opened in the system')
+                          : t('المحادثات غير المقروءة', 'Unread conversations')
                         : cloudInboxView === 'needs_reply'
                           ? t('محادثات تحتاج ردًا', 'Conversations needing a reply')
                           : t('محادثات واتساب الفروع', 'Branch WhatsApp conversations')}
@@ -4087,7 +4089,9 @@ export default function WhatsAppPage() {
                       </Button>
                     )}
                     {phoneSync && <span className="text-xs text-muted-foreground">
-                      {t(`${phoneSync.partial ? 'أحدث محادثات الجوال' : 'محادثات الجوال'} · ${phoneSync.chats} محادثة · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} ظاهرة غير مقروءة`, `${phoneSync.partial ? 'Recent phone chats' : 'Phone chats'} · ${phoneSync.chats} chats · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} shown unread`)}
+                      {phoneSync.provider === 'waha'
+                        ? t(`${phoneSync.partial ? 'أحدث المحادثات' : 'المحادثات'} · ${phoneSync.chats} محادثة · ${phoneSync.visible_unread_chats ?? 0} رسالة لم تُفتح في النظام (ليست عداد الجوال)`, `${phoneSync.partial ? 'Recent chats' : 'Chats'} · ${phoneSync.chats} chats · ${phoneSync.visible_unread_chats ?? 0} messages not opened in the system (not the phone count)`)
+                        : t(`${phoneSync.partial ? 'أحدث محادثات الجوال' : 'محادثات الجوال'} · ${phoneSync.chats} محادثة · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} ظاهرة غير مقروءة`, `${phoneSync.partial ? 'Recent phone chats' : 'Phone chats'} · ${phoneSync.chats} chats · ${phoneSync.visible_unread_chats ?? phoneSync.unread_chats} shown unread`)}
                       <span className="block font-medium" title={phoneSync.synced_at || ''}>
                         {phoneSync.synced_at
                           ? t(`آخر مزامنة للجوال: ${new Date(phoneSync.synced_at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' })}`, `Last phone sync: ${new Date(phoneSync.synced_at).toLocaleString('en-US', { timeZone: 'Asia/Riyadh' })}`)
@@ -4099,10 +4103,12 @@ export default function WhatsAppPage() {
                     </span>}
                   </div>
                   {phoneSyncSupported ? <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
-                    {t(
-                      'فتح المحادثة هنا يعلّمها كمقروءة على الجوال عند تأكيد المزود، ويمكنك إعادتها كغير مقروءة من داخلها. زر المزامنة يحدّث المحادثات وحالة قراءتها من الجوال. «تحتاج ردًا» تتبع الرسائل الواردة التي لم يُرسل لها رد.',
-                      'Opening a chat here marks it read on the phone once confirmed by the provider. You can mark it unread again inside the chat. Sync updates phone chats and their unread state. “Needs reply” tracks inbound messages without a reply.'
-                    )}
+                    {phoneSync?.provider === 'waha'
+                      ? t('WAHA لا يرسل حالة قراءة الجوال لمعظم المحادثات. «لم تُفتح هنا» عداد محلي للرسائل الواردة، وقد تكون قُرئت على الجوال. افتح المحادثة هنا لمسح العداد المحلي. «تحتاج ردًا» حالة متابعة منفصلة.', 'WAHA does not provide phone read status for most chats. “Not opened here” is a local incoming-message count; these messages may already be read on the phone. Open a chat here to clear its local count. “Needs reply” is a separate follow-up status.')
+                      : t(
+                        'فتح المحادثة هنا يعلّمها كمقروءة على الجوال عند تأكيد المزود، ويمكنك إعادتها كغير مقروءة من داخلها. زر المزامنة يحدّث المحادثات وحالة قراءتها من الجوال. «تحتاج ردًا» تتبع الرسائل الواردة التي لم يُرسل لها رد.',
+                        'Opening a chat here marks it read on the phone once confirmed by the provider. You can mark it unread again inside the chat. Sync updates phone chats and their unread state. “Needs reply” tracks inbound messages without a reply.'
+                      )}
                   </p> : <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
                     {t('يعرض WAHA الرسائل التي وصلت للنظام عبر الاتصال المباشر. مزامنة سجل الجوال وحالة قراءته غير متاحة لهذا المزود.', 'WAHA shows messages received by the system connection. Full phone history and phone read-state synchronization are unavailable for this provider.')}
                   </p>}
@@ -4134,7 +4140,11 @@ export default function WhatsAppPage() {
                           key={conversation.id}
                           onClick={() => openCloudThread(conversation.id)}
                           className={`w-full p-4 rounded-lg border text-start transition-colors hover:bg-accent/50 ${
-                            conversation.unread_count > 0 ? 'border-green-400 bg-green-50/60' : 'border-border'
+                            conversation.unread_count > 0
+                              ? conversation.provider === 'waha' && !conversation.phone_unread_known && !Number.isInteger(conversation.recent_unread_count)
+                                ? 'border-amber-300 bg-amber-50/50'
+                                : 'border-green-400 bg-green-50/60'
+                              : 'border-border'
                           }`}
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4222,7 +4232,7 @@ export default function WhatsAppPage() {
                                    {formatCloudTimestamp(conversation.last_message_at, isRTL)}
                                  </span>
                                )}
-                              {conversation.unread_count > 0 && <Badge className="bg-green-600 text-sm" title={conversation.phone_mirrored && !conversation.phone_unread_known ? (Number.isInteger(conversation.recent_unread_count) ? t('تقدير من آخر 30 رسالة؛ العدد الكامل على الجوال غير مؤكد', 'Estimate from the last 30 messages; full phone count is unconfirmed') : t('رسائل غير مقروءة وصلت للنظام؛ حالة الجوال غير مؤكدة', 'Unread messages received by the system; phone read state unknown')) : undefined}>{conversation.unread_count}</Badge>}
+                              {conversation.unread_count > 0 && <Badge className={`${conversation.provider === 'waha' && !conversation.phone_unread_known ? 'bg-amber-600' : 'bg-green-600'} text-sm`} title={conversation.phone_mirrored && !conversation.phone_unread_known ? (Number.isInteger(conversation.recent_unread_count) ? t('تقدير من آخر 30 رسالة؛ العدد الكامل على الجوال غير مؤكد', 'Estimate from the last 30 messages; full phone count is unconfirmed') : t('رسائل وصلت للنظام ولم تُفتح هنا؛ حالة قراءتها على الجوال غير مؤكدة', 'Messages received by the system and not opened here; phone read state unknown')) : undefined}>{conversation.unread_count}</Badge>}
                             </div>
                           </div>
                           </button>
