@@ -71,7 +71,7 @@ class WAHAClient:
         return await self._request(
             "GET", f"/api/{quote(session, safe='')}/chats",
             params={"limit": limit, "offset": offset,
-                    "sortBy": "messageTimestamp", "sortOrder": "desc"},
+                    "sortBy": "conversationTimestamp", "sortOrder": "desc"},
         )
 
     async def chat_messages(self, session: str, chat_id: str, *, limit: int = 30):

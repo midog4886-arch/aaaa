@@ -117,7 +117,7 @@ def test_waha_client_reads_chat_list_and_updates_read_state(monkeypatch):
 
     assert calls[0] == ("GET", "https://waha.example/api/branch%20one/chats", {
         "params": {"limit": 100, "offset": 20,
-                   "sortBy": "messageTimestamp", "sortOrder": "desc"}})
+                   "sortBy": "conversationTimestamp", "sortOrder": "desc"}})
     assert calls[1] == ("GET", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages", {
         "params": {"limit": 30, "downloadMedia": "false"}})
     assert calls[2] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages/read", {"json": {}})
