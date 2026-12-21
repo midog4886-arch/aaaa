@@ -93,6 +93,39 @@ def test_waha_nested_chat_unread_count_is_provider_evidence():
     assert row['unread_count'] == 4
 
 
+def test_waha_overview_supplies_preview_and_history_import_is_read_only(monkeypatch):
+    now = datetime.now(timezone.utc).isoformat()
+    preview = mod._waha_chat_snapshot_row('a', {
+        'id': '966500000001@c.us',
+        'lastMessage': {'timestamp': int(datetime.now(timezone.utc).timestamp()),
+                        'body': 'Latest phone text', 'fromMe': False},
+    }, now)
+    assert preview['last_message'] == 'Latest phone text'
+    assert preview['last_direction'] == 'inbound'
+
+    messages = AsyncMock()
+    monkeypatch.setattr(mod, '_db', {'whatsapp_cloud_messages': messages})
+    monkeypatch.setattr(mod, '_require_waha_branch', AsyncMock(
+        return_value={'waha_physical_session_id': 'a-session'}))
+    client = AsyncMock()
+    client.chat_messages.return_value = (True, [
+        {'id': 'provider-1', 'timestamp': int(datetime.now(timezone.utc).timestamp()),
+         'fromMe': False, 'body': 'Incoming from phone'},
+        {'id': 'provider-2', 'timestamp': int(datetime.now(timezone.utc).timestamp()),
+         'fromMe': True, 'body': 'Outgoing from phone'},
+    ], None)
+    monkeypatch.setattr(mod, 'WAHAClient', lambda: client)
+
+    assert run(mod._import_waha_thread_history({
+        'id': 'a:966500000001', 'branch_id': 'a', 'phone': '966500000001',
+        'remote_jid': '966500000001@c.us',
+    })) is True
+    saved = [operation._doc['$setOnInsert'] for operation in messages.bulk_write.call_args.args[0]]
+    assert [item['direction'] for item in saved] == ['inbound', 'outbound']
+    assert [item['body'] for item in saved] == ['Incoming from phone', 'Outgoing from phone']
+    assert all(item['unread'] is False and item['source'] == 'phone_history' for item in saved)
+
+
 def test_waha_recent_phone_read_clears_stale_local_unread(monkeypatch):
     state = AsyncMock()
     state.find_one.return_value = None
@@ -105,7 +138,7 @@ def test_waha_recent_phone_read_clears_stale_local_unread(monkeypatch):
         return_value={'waha_physical_session_id': 'a-session'}))
     client = AsyncMock()
     client.configured = True
-    client.chats.return_value = (True, [{'id': '966500000001@c.us'}], None)
+    client.chats_overview.return_value = (True, [{'id': '966500000001@c.us'}], None)
     client.chat_messages.return_value = (
         True, [{'fromMe': False, 'isRead': True}], None)
     monkeypatch.setattr(mod, 'WAHAClient', lambda: client)

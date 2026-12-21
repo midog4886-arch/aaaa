@@ -6000,7 +6000,7 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
         raise HTTPException(409, 'WAHA is not configured')
     rows = []
     for offset in range(0, 500, 100):
-        ok, page, _ = await client.chats(session, limit=100, offset=offset)
+        ok, page, _ = await client.chats_overview(session, limit=100, offset=offset)
         if not ok or not isinstance(page, list):
             raise HTTPException(502, 'Could not load phone chats from WAHA')
         rows.extend(page)
@@ -6386,6 +6386,63 @@ async def list_cloud_inbox_conversations(
     }
 
 
+async def _import_waha_thread_history(conversation: dict) -> bool:
+    """Import recent phone messages without replaying webhook side effects."""
+    branch_id = conversation.get('branch_id')
+    chat_id = conversation.get('remote_jid') or _waha_chat_id(conversation.get('phone') or '')
+    if not branch_id or not re.fullmatch(r'\d+@c\.us', chat_id):
+        return False
+    config = await _require_waha_branch(branch_id)
+    ok, records, _ = await WAHAClient().chat_messages(
+        config['waha_physical_session_id'], chat_id, limit=30,
+    )
+    if not ok or not isinstance(records, list):
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    operations = []
+    for record in records:
+        if not isinstance(record, dict) or _provider_marks_view_once(record):
+            continue
+        message_id = _canonical_waha_message_id(record)
+        if not message_id or not isinstance(record.get('fromMe'), bool):
+            continue
+        try:
+            stamp = float(record.get('timestamp'))
+            if stamp > 1e12:
+                stamp /= 1000
+            created_at = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        raw_text = record.get('text')
+        body = record.get('body') or (
+            raw_text.get('body') if isinstance(raw_text, dict)
+            else raw_text if isinstance(raw_text, str) else ''
+        )
+        kind = record.get('type') or 'text'
+        media = record.get('media') if isinstance(record.get('media'), dict) else {}
+        document = _archive_pending_fields({
+            'id': str(uuid.uuid4()), 'conversation_id': conversation['id'],
+            'branch_id': branch_id, 'provider': 'waha',
+            'waha_message_id': message_id, 'provider_message_id': message_id,
+            'phone': conversation.get('phone'),
+            'direction': 'outbound' if record['fromMe'] else 'inbound',
+            'type': kind, 'body': body if isinstance(body, str) else '',
+            'media_id': media.get('url') if media else None,
+            'media_url': media.get('url') if media else None,
+            'mime_type': media.get('mimetype'), 'filename': media.get('filename'),
+            'status': 'sent' if record['fromMe'] else 'received',
+            'unread': False, 'created_at': created_at, 'received_at': now,
+            'source': 'phone_history', 'view_once': False,
+        })
+        operations.append(UpdateOne(
+            {'branch_id': branch_id, 'provider': 'waha', 'waha_message_id': message_id},
+            {'$setOnInsert': document}, upsert=True,
+        ))
+    if operations:
+        await _db['whatsapp_cloud_messages'].bulk_write(operations, ordered=False)
+    return True
+
+
 @router.get("/cloud-inbox/conversations/{conversation_id}")
 async def get_cloud_inbox_thread(
     conversation_id: str, current_user: dict = Depends(get_current_user)
@@ -6397,6 +6454,15 @@ async def get_cloud_inbox_thread(
     if not conversation:
         conversation = await _campaign_conversation(conversation_id, current_user)
     _assert_branch_access(current_user, conversation.get("branch_id"))
+    if conversation.get('phone_mirrored') and conversation.get('provider') == 'waha':
+        try:
+            if not await _import_waha_thread_history(conversation):
+                conversation['phone_history_stale'] = True
+        except HTTPException:
+            conversation['phone_history_stale'] = True
+        except Exception:
+            logger.exception('WAHA phone history import failed for branch %s', conversation.get('branch_id'))
+            conversation['phone_history_stale'] = True
     phone_history = None
     if conversation.get('phone_mirrored') and conversation.get('provider') == 'whatsflow':
         cloud_rows = await _db['whatsapp_cloud_messages'].find({

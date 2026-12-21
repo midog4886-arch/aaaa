@@ -111,6 +111,7 @@ def test_waha_client_reads_chat_list_and_updates_read_state(monkeypatch):
     monkeypatch.setattr("services.waha.httpx.AsyncClient", lambda **_: Client())
     client = WAHAClient("https://waha.example", "secret")
     run(client.chats("branch one", limit=100, offset=20))
+    run(client.chats_overview("branch one", limit=100, offset=20))
     run(client.chat_messages("branch one", "966501234567@c.us", limit=30))
     run(client.mark_chat_read("branch one", "966501234567@c.us"))
     run(client.mark_chat_unread("branch one", "966501234567@c.us"))
@@ -118,10 +119,12 @@ def test_waha_client_reads_chat_list_and_updates_read_state(monkeypatch):
     assert calls[0] == ("GET", "https://waha.example/api/branch%20one/chats", {
         "params": {"limit": 100, "offset": 20,
                    "sortBy": "conversationTimestamp", "sortOrder": "desc"}})
-    assert calls[1] == ("GET", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages", {
+    assert calls[1] == ("GET", "https://waha.example/api/branch%20one/chats/overview", {
+        "params": {"limit": 100, "offset": 20}})
+    assert calls[2] == ("GET", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages", {
         "params": {"limit": 30, "downloadMedia": "false"}})
-    assert calls[2] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages/read", {"json": {}})
-    assert calls[3] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/unread", {})
+    assert calls[3] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/messages/read", {"json": {}})
+    assert calls[4] == ("POST", "https://waha.example/api/branch%20one/chats/966501234567%40c.us/unread", {})
 
 
 def test_waha_missing_text_recovery_uses_exact_message_and_clears_false_media(monkeypatch):
