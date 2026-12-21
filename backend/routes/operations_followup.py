@@ -106,7 +106,7 @@ class FutureActivityWaiting(BaseModel):
     phone: str = Field(min_length=7, max_length=30)
     activity_id: Optional[str] = Field(default=None, max_length=100)
     activity_name: Optional[str] = Field(default=None, max_length=150)
-    start_date: date
+    start_date: Optional[date] = None
     branch_id: Optional[str] = None
     notes: str = Field(default='', max_length=500)
 
@@ -122,7 +122,7 @@ async def future_activity_waiting(branch_filter: Optional[str] = None, user=Depe
 @router.post('/future-activities/waiting')
 async def add_future_activity_waiting(payload: FutureActivityWaiting, user=Depends(get_current_user)):
     await require_permission(user, 'activities')
-    if payload.start_date < date.today():
+    if payload.start_date and payload.start_date < date.today():
         raise HTTPException(400, 'تاريخ البداية يجب أن يكون اليوم أو بعده')
     branch = resolve_branch_filter(user, payload.branch_id)
     if not branch:
@@ -144,8 +144,8 @@ async def add_future_activity_waiting(payload: FutureActivityWaiting, user=Depen
     if not activity_name:
         raise HTTPException(400, 'اختر النشاط أو اكتب اسم نشاط جديد')
     activity_key = activity['id'] if activity else f"manual:{activity_name.casefold()}"
-    key = f"{branch}:{phone}:{activity_key}:{payload.start_date.isoformat()}"
-    record = {'id': str(uuid.uuid4()), 'branch_id': branch, 'member_id': member['id'] if member else None, 'member_code': (member.get('member_code') or '') if member else '', 'member_name': payload.name.strip(), 'phone': phone, 'activity_id': activity['id'] if activity else None, 'activity_name': activity_name, 'start_date': payload.start_date.isoformat(), 'notes': payload.notes.strip(), 'created_at': datetime.now(timezone.utc).isoformat(), 'created_by': user['user_id']}
+    key = f"{branch}:{phone}:{activity_key}:{payload.start_date.isoformat() if payload.start_date else 'undated'}"
+    record = {'id': str(uuid.uuid4()), 'branch_id': branch, 'member_id': member['id'] if member else None, 'member_code': (member.get('member_code') or '') if member else '', 'member_name': payload.name.strip(), 'phone': phone, 'activity_id': activity['id'] if activity else None, 'activity_name': activity_name, 'start_date': payload.start_date.isoformat() if payload.start_date else None, 'notes': payload.notes.strip(), 'created_at': datetime.now(timezone.utc).isoformat(), 'created_by': user['user_id']}
     result = await db.future_activity_waiting.update_one({'_id': key}, {'$setOnInsert': record}, upsert=True)
     if not result.upserted_id:
         raise HTTPException(409, 'رقم الجوال موجود بالفعل في قائمة انتظار هذا النشاط والتاريخ')
