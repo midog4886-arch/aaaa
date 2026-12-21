@@ -1,6 +1,7 @@
 """Staff renewal follow-up and level waiting lists, scoped to tenant and branch."""
 from datetime import date, datetime, timezone
 from typing import Optional, Literal
+import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from .common import db, get_current_user
@@ -96,4 +97,55 @@ async def remove_waiting(level_id: str, member_id: str, user=Depends(get_current
     await require_permission(user, 'levels')
     level = await scoped(db.levels, level_id, user)
     await db.levels.update_one({'id': level_id, 'branch_id': level.get('branch_id')}, {'$pull': {'waiting_list': {'member_id': member_id}}})
+    return {'success': True}
+
+
+class FutureActivityWaiting(BaseModel):
+    member_id: str = Field(min_length=1, max_length=100)
+    activity_id: str = Field(min_length=1, max_length=100)
+    start_date: date
+    branch_id: Optional[str] = None
+    notes: str = Field(default='', max_length=500)
+
+
+@router.get('/future-activities/waiting')
+async def future_activity_waiting(branch_filter: Optional[str] = None, user=Depends(get_current_user)):
+    await require_permission(user, 'activities')
+    branch = resolve_branch_filter(user, branch_filter)
+    query = {'branch_id': branch} if branch else {}
+    return await db.future_activity_waiting.find(query, {'_id': 0}).sort('created_at', 1).to_list(1000)
+
+
+@router.post('/future-activities/waiting')
+async def add_future_activity_waiting(payload: FutureActivityWaiting, user=Depends(get_current_user)):
+    await require_permission(user, 'activities')
+    if payload.start_date < date.today():
+        raise HTTPException(400, 'تاريخ البداية يجب أن يكون اليوم أو بعده')
+    branch = resolve_branch_filter(user, payload.branch_id)
+    if not branch:
+        raise HTTPException(400, 'اختر الفرع أولًا')
+    member = await db.members.find_one({'branch_id': branch, '$or': [{'id': payload.member_id}, {'member_code': payload.member_id}]}, {'_id': 0, 'id': 1, 'name': 1, 'name_ar': 1, 'member_code': 1})
+    if not member:
+        raise HTTPException(404, 'رقم العضوية غير موجود في الفرع')
+    activity = await db.activities.find_one({'id': payload.activity_id, '$or': [{'branch_id': branch}, {'branch_id': None}, {'branch_id': {'$exists': False}}]}, {'_id': 0, 'id': 1, 'name': 1, 'name_ar': 1})
+    if not activity:
+        raise HTTPException(404, 'النشاط غير موجود في الفرع')
+    key = f"{branch}:{member['id']}:{activity['id']}:{payload.start_date.isoformat()}"
+    record = {'id': str(uuid.uuid4()), 'branch_id': branch, 'member_id': member['id'], 'member_code': member.get('member_code') or '', 'member_name': member.get('name_ar') or member.get('name') or '', 'activity_id': activity['id'], 'activity_name': activity.get('name_ar') or activity.get('name') or '', 'start_date': payload.start_date.isoformat(), 'notes': payload.notes.strip(), 'created_at': datetime.now(timezone.utc).isoformat(), 'created_by': user['user_id']}
+    result = await db.future_activity_waiting.update_one({'_id': key}, {'$setOnInsert': record}, upsert=True)
+    if not result.upserted_id:
+        raise HTTPException(409, 'العضو موجود بالفعل في قائمة انتظار هذا النشاط والتاريخ')
+    return record
+
+
+@router.delete('/future-activities/waiting/{entry_id}')
+async def remove_future_activity_waiting(entry_id: str, user=Depends(get_current_user)):
+    await require_permission(user, 'activities')
+    branch = resolve_branch_filter(user)
+    query = {'id': entry_id}
+    if branch:
+        query['branch_id'] = branch
+    result = await db.future_activity_waiting.delete_one(query)
+    if not result.deleted_count:
+        raise HTTPException(404, 'طلب الانتظار غير موجود')
     return {'success': True}

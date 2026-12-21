@@ -1,0 +1,69 @@
+import React, { useEffect, useState } from 'react';
+import axios from 'axios';
+import { toast } from 'sonner';
+import { useAuth } from '../contexts/AuthContext';
+import { useLanguage } from '../contexts/LanguageContext';
+
+export default function FutureActivityWaitingList({ activities, branches }) {
+  const { selectedBranchId, user } = useAuth();
+  const { language } = useLanguage();
+  const ar = language === 'ar';
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [memberId, setMemberId] = useState('');
+  const [activityId, setActivityId] = useState('');
+  const [branchId, setBranchId] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState(false);
+  const today = new Date().toLocaleDateString('en-CA');
+  const currentBranch = selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : (!user?.is_admin ? user?.branch_id || '' : '');
+  const load = async () => {
+    setLoading(true); setError(false);
+    try {
+      const response = await axios.get('/api/operations/future-activities/waiting', { params: currentBranch ? { branch_filter: currentBranch } : {} });
+      setRows(response.data || []);
+    } catch { setError(true); } finally { setLoading(false); }
+  };
+  useEffect(() => { load(); }, [selectedBranchId, user?.id]);
+  const submit = async e => {
+    e.preventDefault(); setSaving(true);
+    try {
+      await axios.post('/api/operations/future-activities/waiting', { member_id: memberId.trim(), activity_id: activityId, branch_id: currentBranch || branchId || null, start_date: startDate, notes });
+      setMemberId(''); setNotes(''); await load();
+      toast.success(ar ? 'أُضيف طلب الانتظار' : 'Waiting request added');
+    } catch (e) { toast.error(e.response?.data?.detail || (ar ? 'تعذر إضافة الطلب' : 'Could not add request')); }
+    finally { setSaving(false); }
+  };
+  const remove = async id => {
+    setSaving(true);
+    try { await axios.delete(`/api/operations/future-activities/waiting/${encodeURIComponent(id)}`); await load(); }
+    catch (e) { toast.error(e.response?.data?.detail || (ar ? 'تعذر إزالة الطلب' : 'Could not remove request')); }
+    finally { setSaving(false); }
+  };
+  const visibleActivities = activities.filter(a => !a.branch_id || a.branch_id === (currentBranch || branchId) || (!currentBranch && !branchId));
+  return <section className="rounded-xl border bg-white p-4 shadow-sm" aria-label={ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}>
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div><h2 className="text-lg font-bold">{ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}</h2><p className="text-sm text-muted-foreground">{ar ? 'سجّل العضو للنشاط وتاريخ البداية المطلوب، ثم راجع الطلبات بالترتيب.' : 'Record a member, activity and preferred start date.'}</p></div>
+      <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-semibold text-orange-800">{rows.length} {ar ? 'طلب' : 'requests'}</span>
+    </div>
+    <form onSubmit={submit} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5 items-end">
+      <label className="text-sm">{ar ? 'رقم العضوية' : 'Member code'}<input required className="mt-1 w-full rounded border p-2" value={memberId} onChange={e => setMemberId(e.target.value)} /></label>
+      <label className="text-sm">{ar ? 'النشاط' : 'Activity'}<select required className="mt-1 w-full rounded border p-2" value={activityId} onChange={e => setActivityId(e.target.value)}><option value="">{ar ? 'اختر النشاط' : 'Select activity'}</option>{visibleActivities.map(a => <option key={a.id} value={a.id}>{ar ? a.name_ar || a.name : a.name || a.name_ar}</option>)}</select></label>
+      {!currentBranch && <label className="text-sm">{ar ? 'الفرع' : 'Branch'}<select required className="mt-1 w-full rounded border p-2" value={branchId} onChange={e => { setBranchId(e.target.value); setActivityId(''); }}><option value="">{ar ? 'اختر الفرع' : 'Select branch'}</option>{branches.map(b => <option key={b.id} value={b.id}>{ar ? b.name_ar || b.name : b.name || b.name_ar}</option>)}</select></label>}
+      <label className="text-sm">{ar ? 'تاريخ البداية المطلوب' : 'Preferred start date'}<input required type="date" min={today} className="mt-1 w-full rounded border p-2" value={startDate} onChange={e => setStartDate(e.target.value)} /></label>
+      <label className="text-sm">{ar ? 'ملاحظة' : 'Note'}<input maxLength={500} className="mt-1 w-full rounded border p-2" value={notes} onChange={e => setNotes(e.target.value)} /></label>
+      <button disabled={saving} className="rounded bg-orange-600 px-4 py-2 text-white disabled:opacity-50">{ar ? 'إضافة للانتظار' : 'Add to waiting list'}</button>
+    </form>
+    {loading && <p className="mt-3 text-sm">{ar ? 'جارٍ التحميل…' : 'Loading…'}</p>}
+    {error && <button type="button" className="mt-3 text-red-700" onClick={load}>{ar ? 'تعذر التحميل — أعد المحاولة' : 'Could not load — Retry'}</button>}
+    {!loading && !error && <div className="mt-4 space-y-2">
+      {rows.length === 0 && <p className="text-sm text-muted-foreground">{ar ? 'لا توجد طلبات انتظار للأنشطة القادمة.' : 'No upcoming activity waiting requests.'}</p>}
+      {rows.map((r, i) => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-slate-50 p-3 text-sm">
+        <div><strong>{i + 1}. {r.member_name}</strong> {r.member_code && <span className="text-muted-foreground">({r.member_code})</span>}<span className="mx-2">—</span>{r.activity_name}<span className="mx-2">—</span><time>{r.start_date}</time>{r.notes && <p className="text-muted-foreground">{r.notes}</p>}</div>
+        <button type="button" disabled={saving} className="text-red-700 disabled:opacity-50" onClick={() => remove(r.id)}>{ar ? 'إزالة من الانتظار' : 'Remove'}</button>
+      </div>)}
+    </div>}
+  </section>;
+}

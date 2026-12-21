@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Textarea } from '../components/ui/textarea';
 import { activitiesAPI, branchesAPI } from '../services/api';
 import axios from 'axios';
+import FutureActivityWaitingList from '../components/FutureActivityWaitingList';
 import { toast } from 'sonner';
 import { 
   Plus, 
@@ -394,6 +395,7 @@ export const ActivitiesPage = () => {
   return (
     <Layout title={t('activities')}>
       <div className="space-y-6" data-testid="activities-page">
+        <FutureActivityWaitingList activities={activities} branches={branches} />
         {/* Stats Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Card className="border-0 shadow-sm bg-gradient-to-br from-blue-50 to-blue-100">
