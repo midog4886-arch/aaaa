@@ -12,7 +12,10 @@ export default function FutureActivityWaitingList({ activities, branches }) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [memberId, setMemberId] = useState('');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [activityId, setActivityId] = useState('');
+  const [manualActivity, setManualActivity] = useState('');
   const [branchId, setBranchId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [notes, setNotes] = useState('');
@@ -30,8 +33,8 @@ export default function FutureActivityWaitingList({ activities, branches }) {
   const submit = async e => {
     e.preventDefault(); setSaving(true);
     try {
-      await axios.post('/api/operations/future-activities/waiting', { member_id: memberId.trim(), activity_id: activityId, branch_id: currentBranch || branchId || null, start_date: startDate, notes });
-      setMemberId(''); setNotes(''); await load();
+      await axios.post('/api/operations/future-activities/waiting', { member_id: memberId.trim() || null, name: name.trim(), phone: phone.trim(), activity_id: activityId === 'manual' ? null : activityId, activity_name: activityId === 'manual' ? manualActivity.trim() : null, branch_id: currentBranch || branchId || null, start_date: startDate, notes });
+      setMemberId(''); setName(''); setPhone(''); setNotes(''); await load();
       toast.success(ar ? 'أُضيف طلب الانتظار' : 'Waiting request added');
     } catch (e) { toast.error(e.response?.data?.detail || (ar ? 'تعذر إضافة الطلب' : 'Could not add request')); }
     finally { setSaving(false); }
@@ -45,12 +48,15 @@ export default function FutureActivityWaitingList({ activities, branches }) {
   const visibleActivities = activities.filter(a => !a.branch_id || a.branch_id === (currentBranch || branchId) || (!currentBranch && !branchId));
   return <section className="rounded-xl border bg-white p-4 shadow-sm" aria-label={ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}>
     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div><h2 className="text-lg font-bold">{ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}</h2><p className="text-sm text-muted-foreground">{ar ? 'سجّل العضو للنشاط وتاريخ البداية المطلوب، ثم راجع الطلبات بالترتيب.' : 'Record a member, activity and preferred start date.'}</p></div>
+      <div><h2 className="text-lg font-bold">{ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}</h2><p className="text-sm text-muted-foreground">{ar ? 'سجّل الاسم والجوال والنشاط وتاريخ البداية المطلوب، حتى لو لم يكن الشخص عضوًا أو النشاط مضافًا بعد.' : 'Record a name, phone, activity and preferred start date, even before membership or activity setup.'}</p></div>
       <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-semibold text-orange-800">{rows.length} {ar ? 'طلب' : 'requests'}</span>
     </div>
-    <form onSubmit={submit} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5 items-end">
-      <label className="text-sm">{ar ? 'رقم العضوية' : 'Member code'}<input required className="mt-1 w-full rounded border p-2" value={memberId} onChange={e => setMemberId(e.target.value)} /></label>
-      <label className="text-sm">{ar ? 'النشاط' : 'Activity'}<select required className="mt-1 w-full rounded border p-2" value={activityId} onChange={e => setActivityId(e.target.value)}><option value="">{ar ? 'اختر النشاط' : 'Select activity'}</option>{visibleActivities.map(a => <option key={a.id} value={a.id}>{ar ? a.name_ar || a.name : a.name || a.name_ar}</option>)}</select></label>
+    <form onSubmit={submit} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 items-end">
+      <label className="text-sm">{ar ? 'اسم الشخص' : 'Name'}<input required minLength={2} className="mt-1 w-full rounded border p-2" value={name} onChange={e => setName(e.target.value)} /></label>
+      <label className="text-sm">{ar ? 'رقم الجوال' : 'Mobile number'}<input required type="tel" inputMode="tel" className="mt-1 w-full rounded border p-2" value={phone} onChange={e => setPhone(e.target.value)} /></label>
+      <label className="text-sm">{ar ? 'رقم العضوية (إن وجد)' : 'Member code (optional)'}<input className="mt-1 w-full rounded border p-2" value={memberId} onChange={e => setMemberId(e.target.value)} /></label>
+      <label className="text-sm">{ar ? 'النشاط' : 'Activity'}<select required className="mt-1 w-full rounded border p-2" value={activityId} onChange={e => setActivityId(e.target.value)}><option value="">{ar ? 'اختر النشاط' : 'Select activity'}</option>{visibleActivities.map(a => <option key={a.id} value={a.id}>{ar ? a.name_ar || a.name : a.name || a.name_ar}</option>)}<option value="manual">{ar ? '+ نشاط جديد يدويًا' : '+ Enter new activity'}</option></select></label>
+      {activityId === 'manual' && <label className="text-sm">{ar ? 'اسم النشاط الجديد' : 'New activity name'}<input required maxLength={150} className="mt-1 w-full rounded border p-2" value={manualActivity} onChange={e => setManualActivity(e.target.value)} /></label>}
       {!currentBranch && <label className="text-sm">{ar ? 'الفرع' : 'Branch'}<select required className="mt-1 w-full rounded border p-2" value={branchId} onChange={e => { setBranchId(e.target.value); setActivityId(''); }}><option value="">{ar ? 'اختر الفرع' : 'Select branch'}</option>{branches.map(b => <option key={b.id} value={b.id}>{ar ? b.name_ar || b.name : b.name || b.name_ar}</option>)}</select></label>}
       <label className="text-sm">{ar ? 'تاريخ البداية المطلوب' : 'Preferred start date'}<input required type="date" min={today} className="mt-1 w-full rounded border p-2" value={startDate} onChange={e => setStartDate(e.target.value)} /></label>
       <label className="text-sm">{ar ? 'ملاحظة' : 'Note'}<input maxLength={500} className="mt-1 w-full rounded border p-2" value={notes} onChange={e => setNotes(e.target.value)} /></label>
@@ -61,7 +67,7 @@ export default function FutureActivityWaitingList({ activities, branches }) {
     {!loading && !error && <div className="mt-4 space-y-2">
       {rows.length === 0 && <p className="text-sm text-muted-foreground">{ar ? 'لا توجد طلبات انتظار للأنشطة القادمة.' : 'No upcoming activity waiting requests.'}</p>}
       {rows.map((r, i) => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-slate-50 p-3 text-sm">
-        <div><strong>{i + 1}. {r.member_name}</strong> {r.member_code && <span className="text-muted-foreground">({r.member_code})</span>}<span className="mx-2">—</span>{r.activity_name}<span className="mx-2">—</span><time>{r.start_date}</time>{r.notes && <p className="text-muted-foreground">{r.notes}</p>}</div>
+        <div><strong>{i + 1}. {r.member_name}</strong> {r.phone && <span className="text-muted-foreground"> — {r.phone}</span>} {r.member_code && <span className="text-muted-foreground">({r.member_code})</span>}<span className="mx-2">—</span>{r.activity_name}{!r.activity_id && <span className="mx-1 rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-800">{ar ? 'نشاط يدوي' : 'Manual activity'}</span>}<span className="mx-2">—</span><time>{r.start_date}</time>{r.notes && <p className="text-muted-foreground">{r.notes}</p>}</div>
         <button type="button" disabled={saving} className="text-red-700 disabled:opacity-50" onClick={() => remove(r.id)}>{ar ? 'إزالة من الانتظار' : 'Remove'}</button>
       </div>)}
     </div>}

@@ -101,8 +101,11 @@ async def remove_waiting(level_id: str, member_id: str, user=Depends(get_current
 
 
 class FutureActivityWaiting(BaseModel):
-    member_id: str = Field(min_length=1, max_length=100)
-    activity_id: str = Field(min_length=1, max_length=100)
+    member_id: Optional[str] = Field(default=None, max_length=100)
+    name: str = Field(min_length=2, max_length=150)
+    phone: str = Field(min_length=7, max_length=30)
+    activity_id: Optional[str] = Field(default=None, max_length=100)
+    activity_name: Optional[str] = Field(default=None, max_length=150)
     start_date: date
     branch_id: Optional[str] = None
     notes: str = Field(default='', max_length=500)
@@ -124,17 +127,28 @@ async def add_future_activity_waiting(payload: FutureActivityWaiting, user=Depen
     branch = resolve_branch_filter(user, payload.branch_id)
     if not branch:
         raise HTTPException(400, 'اختر الفرع أولًا')
-    member = await db.members.find_one({'branch_id': branch, '$or': [{'id': payload.member_id}, {'member_code': payload.member_id}]}, {'_id': 0, 'id': 1, 'name': 1, 'name_ar': 1, 'member_code': 1})
-    if not member:
-        raise HTTPException(404, 'رقم العضوية غير موجود في الفرع')
-    activity = await db.activities.find_one({'id': payload.activity_id, '$or': [{'branch_id': branch}, {'branch_id': None}, {'branch_id': {'$exists': False}}]}, {'_id': 0, 'id': 1, 'name': 1, 'name_ar': 1})
-    if not activity:
-        raise HTTPException(404, 'النشاط غير موجود في الفرع')
-    key = f"{branch}:{member['id']}:{activity['id']}:{payload.start_date.isoformat()}"
-    record = {'id': str(uuid.uuid4()), 'branch_id': branch, 'member_id': member['id'], 'member_code': member.get('member_code') or '', 'member_name': member.get('name_ar') or member.get('name') or '', 'activity_id': activity['id'], 'activity_name': activity.get('name_ar') or activity.get('name') or '', 'start_date': payload.start_date.isoformat(), 'notes': payload.notes.strip(), 'created_at': datetime.now(timezone.utc).isoformat(), 'created_by': user['user_id']}
+    phone = ''.join(ch for ch in payload.phone if ch.isdigit())
+    if len(phone) < 7 or len(phone) > 15:
+        raise HTTPException(400, 'رقم الجوال غير صحيح')
+    member = None
+    if payload.member_id:
+        member = await db.members.find_one({'branch_id': branch, '$or': [{'id': payload.member_id}, {'member_code': payload.member_id}]}, {'_id': 0, 'id': 1, 'member_code': 1})
+        if not member:
+            raise HTTPException(404, 'رقم العضوية غير موجود في الفرع')
+    activity = None
+    if payload.activity_id:
+        activity = await db.activities.find_one({'id': payload.activity_id, '$or': [{'branch_id': branch}, {'branch_id': None}, {'branch_id': {'$exists': False}}]}, {'_id': 0, 'id': 1, 'name': 1, 'name_ar': 1})
+        if not activity:
+            raise HTTPException(404, 'النشاط غير موجود في الفرع')
+    activity_name = (activity.get('name_ar') or activity.get('name')) if activity else (payload.activity_name or '').strip()
+    if not activity_name:
+        raise HTTPException(400, 'اختر النشاط أو اكتب اسم نشاط جديد')
+    activity_key = activity['id'] if activity else f"manual:{activity_name.casefold()}"
+    key = f"{branch}:{phone}:{activity_key}:{payload.start_date.isoformat()}"
+    record = {'id': str(uuid.uuid4()), 'branch_id': branch, 'member_id': member['id'] if member else None, 'member_code': (member.get('member_code') or '') if member else '', 'member_name': payload.name.strip(), 'phone': phone, 'activity_id': activity['id'] if activity else None, 'activity_name': activity_name, 'start_date': payload.start_date.isoformat(), 'notes': payload.notes.strip(), 'created_at': datetime.now(timezone.utc).isoformat(), 'created_by': user['user_id']}
     result = await db.future_activity_waiting.update_one({'_id': key}, {'$setOnInsert': record}, upsert=True)
     if not result.upserted_id:
-        raise HTTPException(409, 'العضو موجود بالفعل في قائمة انتظار هذا النشاط والتاريخ')
+        raise HTTPException(409, 'رقم الجوال موجود بالفعل في قائمة انتظار هذا النشاط والتاريخ')
     return record
 
 
