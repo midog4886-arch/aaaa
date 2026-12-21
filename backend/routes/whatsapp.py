@@ -6021,8 +6021,10 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
                 return
             count = _waha_recent_unread_count(messages)
             if count is not None:
-                if count > 0:
-                    item['unread_count'] = count
+                # This is a bounded estimate, but it must replace the prior
+                # local count even when the phone reports zero. Otherwise a
+                # chat read on the phone stays highlighted indefinitely.
+                item['unread_count'] = count
                 item['recent_unread_count'] = count
                 item['recent_unread_limit'] = 30
 

@@ -93,6 +93,31 @@ def test_waha_nested_chat_unread_count_is_provider_evidence():
     assert row['unread_count'] == 4
 
 
+def test_waha_recent_phone_read_clears_stale_local_unread(monkeypatch):
+    state = AsyncMock()
+    state.find_one.return_value = None
+    conversations = AsyncMock()
+    monkeypatch.setattr(mod, '_db', {
+        'whatsapp_phone_sync': state,
+        'whatsapp_cloud_conversations': conversations,
+    })
+    monkeypatch.setattr(mod, '_require_waha_branch', AsyncMock(
+        return_value={'waha_physical_session_id': 'a-session'}))
+    client = AsyncMock()
+    client.configured = True
+    client.chats.return_value = (True, [{'id': '966500000001@c.us'}], None)
+    client.chat_messages.return_value = (
+        True, [{'fromMe': False, 'isRead': True}], None)
+    monkeypatch.setattr(mod, 'WAHAClient', lambda: client)
+
+    run(mod._refresh_waha_chat_snapshot('a', force=True))
+
+    saved = conversations.bulk_write.call_args.args[0][0]._doc['$set']
+    assert saved['unread_count'] == 0
+    assert saved['recent_unread_count'] == 0
+    assert saved['phone_unread_known'] is False
+
+
 def test_waha_read_action_confirms_provider_snapshot(monkeypatch):
     before = {'id': 'a:966500000001', 'branch_id': 'a', 'provider': 'waha',
               'phone': '966500000001', 'remote_jid': '966500000001@c.us',
