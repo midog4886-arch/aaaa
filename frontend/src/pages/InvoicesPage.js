@@ -51,6 +51,7 @@ export const InvoicesPage = () => {
   const { user, selectedBranchId, isAdmin } = useAuth();
   const canRefund = isAdmin || (user?.permissions || []).includes('invoices-refund');
   const printRef = useRef();
+  const invoiceTableTopRef = useRef(null);
 
   const [invoices, setInvoices] = useState([]);
   const [members, setMembers] = useState([]);
@@ -482,6 +483,7 @@ export const InvoicesPage = () => {
                 <Button variant="outline" size="sm" disabled={visibleInvoicePage >= invoicePageCount} onClick={() => setInvoicePage(page => Math.min(invoicePageCount, page + 1))}>{language === 'ar' ? 'التالي' : 'Next'}</Button>
               </div>
             </div>}
+            <div ref={invoiceTableTopRef} />
             <Card>
               <CardContent className="p-0">
                 <div className="overflow-x-auto">
@@ -581,6 +583,14 @@ export const InvoicesPage = () => {
                 </div>
               </CardContent>
             </Card>
+            {filteredInvoices.length > invoicesPerPage && <nav aria-label={language === 'ar' ? 'صفحات الفواتير' : 'Invoice pages'} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm">
+              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} من ${filteredInvoices.length} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} of ${filteredInvoices.length} invoices`}</span>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" disabled={visibleInvoicePage <= 1} onClick={() => { setInvoicePage(page => Math.max(1, page - 1)); invoiceTableTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{language === 'ar' ? 'السابق' : 'Previous'}</Button>
+                <span>{visibleInvoicePage} / {invoicePageCount}</span>
+                <Button variant="outline" size="sm" disabled={visibleInvoicePage >= invoicePageCount} onClick={() => { setInvoicePage(page => Math.min(invoicePageCount, page + 1)); invoiceTableTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{language === 'ar' ? 'التالي' : 'Next'}</Button>
+              </div>
+            </nav>}
           </TabsContent>
 
           <TabsContent value="credit_notes">
