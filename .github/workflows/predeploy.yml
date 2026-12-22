@@ -1,0 +1,22 @@
+name: Predeploy checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Confirm generated frontend output is untracked
+        run: test -z "$(git ls-files frontend/build)"
+
+      - name: Build image and run predeploy tests
+        run: docker build --progress=plain --tag academy-predeploy:ci .
