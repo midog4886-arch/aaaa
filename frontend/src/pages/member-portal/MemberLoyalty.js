@@ -7,6 +7,7 @@ import { Progress } from '../../components/ui/progress';
 import { Textarea } from '../../components/ui/textarea';
 import { Input } from '../../components/ui/input';
 import MemberLayout, { memberAPI, getMemberData, getLanguage, getDarkMode } from './MemberLayout';
+import { API_URL, getTenantSlug } from '../../config/api';
 import { useBrandColor } from '../../services/branding';
 import { 
   Trophy, Gift, Star, Crown, Medal, Target, Percent, Package,
@@ -87,6 +88,15 @@ const MemberLoyalty = () => {
     }
   };
 
+  const copyReferralLink = () => {
+    if (!pointsData?.referral_code) return;
+    const url = new URL(`/register/${encodeURIComponent(getTenantSlug())}`, API_URL || window.location.origin);
+    url.searchParams.set('friend', pointsData.referral_code);
+    navigator.clipboard.writeText(url.toString());
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
   const applyReferralCode = async () => {
     if (!referralCodeInput.trim()) {
       setReferralMessage({ type: 'error', text: t('الرجاء إدخال كود الإحالة', 'Please enter a referral code') });
@@ -102,7 +112,7 @@ const MemberLoyalty = () => {
         referral_code: referralCodeInput.trim()
       });
       
-      setReferralMessage({ type: 'success', text: t('تم تطبيق كود الإحالة بنجاح! 🎉', 'Referral code applied successfully! 🎉') });
+      setReferralMessage({ type: 'success', text: t('تم حفظ الإحالة؛ تُضاف المكافأة بعد دفع أول اشتراك.', 'Referral saved; the reward follows the first paid subscription.') });
       setReferralCodeInput('');
       setDataLoaded(false);
     } catch (error) {
@@ -223,6 +233,24 @@ const MemberLoyalty = () => {
                 <p className="text-sm text-gray-600">{t('على جميع التجديدات', 'on all renewals')}</p>
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        <Card className={darkMode ? 'bg-gray-800 border-gray-700' : ''}>
+          <CardHeader><CardTitle>{t('ادعُ صديقًا', 'Invite a friend')}</CardTitle></CardHeader>
+          <CardContent className="space-y-3">
+            <p className={darkMode ? 'text-gray-300' : 'text-gray-600'}>{t('شارك الرابط أو الكود. تُضاف نقاط الإحالة بعد دفع أول اشتراك للصديق.', 'Share your link or code. Referral points are added after your friend pays for a first subscription.')}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code dir="ltr" className="rounded border px-3 py-2 font-bold">{pointsData?.referral_code || '—'}</code>
+              <Button variant="outline" onClick={copyReferralCode} disabled={!pointsData?.referral_code}><Copy className="w-4 h-4 me-1" />{t('نسخ الكود', 'Copy code')}</Button>
+              <Button onClick={copyReferralLink} disabled={!pointsData?.referral_code}><Copy className="w-4 h-4 me-1" />{t('نسخ رابط الدعوة', 'Copy invite link')}</Button>
+              {copiedCode && <span className="text-sm text-green-600">{t('تم النسخ', 'Copied')}</span>}
+            </div>
+            {!pointsData?.referred_by && <div className="flex flex-wrap gap-2">
+              <Input value={referralCodeInput} onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())} placeholder={t('هل دعاك صديق؟ أدخل كوده قبل دفع الاشتراك', 'Invited by a friend? Enter their code before paying')} className="max-w-sm" />
+              <Button variant="outline" onClick={applyReferralCode} disabled={applyingReferral}>{t('تطبيق الكود', 'Apply code')}</Button>
+            </div>}
+            {referralMessage.text && <p className={referralMessage.type === 'error' ? 'text-sm text-red-600' : 'text-sm text-green-600'}>{referralMessage.text}</p>}
           </CardContent>
         </Card>
 

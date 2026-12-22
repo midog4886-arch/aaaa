@@ -28,6 +28,10 @@ INDEXES = {
         ([("branch_id", 1), ("status", 1), ("created_at", -1)], {}),
         ([("status", 1), ("created_at", -1)], {}),
     ],
+    "member_points": [
+        ([("member_id", 1)], {}),
+        ([("referral_code", 1)], {}),
+    ],
     "attendance": [
         ([("member_id", 1)], {}),
         ([("branch_id", 1)], {}),

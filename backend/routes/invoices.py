@@ -1058,6 +1058,11 @@ async def pay_invoice(invoice_id: str, current_user: dict = Depends(get_current_
     pay_result = await db.invoices.update_one(expected, payment_update)
     if getattr(pay_result, "modified_count", 1) == 0:
         raise HTTPException(status_code=400, detail="Invoice already paid")
+    try:
+        from services.member_referrals import award_paid_referral
+        await award_paid_referral(db, {**invoice, 'status': 'paid'})
+    except Exception:
+        logger.exception('Could not process paid member referral invoice=%s', invoice_id)
     # Customer WhatsApp receipt runs outside the payment critical path. It is
     # fail-closed unless this invoice's branch has an enabled, approved template.
     try:

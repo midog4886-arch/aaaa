@@ -58,6 +58,8 @@ const STRINGS = {
     preferredTime: 'الموعد المفضّل',
     timePh: 'مثال: الفترة الصباحية / الساعة 5 مساءً',
     notes: 'ملاحظات (اختياري)',
+    friendCode: 'كود إحالة صديق (اختياري)',
+    friendCodeHint: 'تُضاف مكافأة الصديق بعد دفع أول اشتراك.',
     notesPh: 'أي ملاحظات تحب تضيفها',
     submit: 'إرسال طلب التسجيل',
     errName: 'من فضلك اكتب الاسم',
@@ -97,6 +99,8 @@ const STRINGS = {
     preferredTime: 'Preferred time',
     timePh: 'e.g. Morning period / 5 PM',
     notes: 'Notes (optional)',
+    friendCode: 'Friend referral code (optional)',
+    friendCodeHint: 'Your friend receives the reward after the first paid subscription.',
     notesPh: 'Anything you would like to add',
     submit: 'Send registration request',
     errName: 'Please enter the name',
@@ -117,6 +121,7 @@ export const PublicRegistrationPage = () => {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const referralCode = (searchParams.get('ref') || '').trim();
+  const [friendCode, setFriendCode] = useState((searchParams.get('friend') || '').trim().toUpperCase());
   // Marks links shared in social-media ads so we can track their registrations.
   // The short /join/:tenant alias is implicitly a social link (no ?src needed);
   // the legacy /register/:tenant?src=social link keeps working unchanged.
@@ -355,6 +360,7 @@ export const PublicRegistrationPage = () => {
         preferred_time: time.trim(),
         notes: notes.trim(),
         referral_code: marketerApplies ? referralCode : '',
+        member_referral_code: friendCode.trim().toUpperCase(),
         source,
       });
       setRequestNumber(response.data?.request_number || '');
@@ -556,6 +562,13 @@ export const PublicRegistrationPage = () => {
               <input value={time} onChange={(e) => setTime(e.target.value)}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 placeholder={t.timePh} />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-gray-700">{t.friendCode}</label>
+              <input value={friendCode} onChange={(e) => setFriendCode(e.target.value.toUpperCase())}
+                maxLength={32} dir="ltr" className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm" />
+              <p className="text-xs text-gray-500">{t.friendCodeHint}</p>
             </div>
 
             <div className="space-y-1.5">

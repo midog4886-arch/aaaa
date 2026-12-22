@@ -502,6 +502,7 @@ class PublicRegistrationCreate(BaseModel):
     preferred_time: Optional[str] = ""
     notes: Optional[str] = ""
     referral_code: Optional[str] = ""
+    member_referral_code: Optional[str] = ""
     source: Optional[str] = ""
 
 
@@ -814,6 +815,16 @@ async def _create_registration_request(branch_id: str, payload: PublicRegistrati
             doc["marketer_name"] = marketer.get("name", "")
             doc["marketer_discount_percent"] = marketer.get("discount_percent", 0)
             doc["marketer_commission_percent"] = marketer.get("commission_percent", 0)
+
+    member_code = (payload.member_referral_code or '').strip().upper()
+    if member_code:
+        from services.member_referrals import valid_referrer, clean_code
+        member_code = clean_code(member_code)
+        referrer = await valid_referrer(db, member_code, new_phone=doc['customer_phone'])
+        if not referrer:
+            raise HTTPException(status_code=400, detail='كود إحالة الصديق غير صحيح أو يخص نفس الأسرة')
+        doc['member_referral_code'] = member_code
+        doc['member_referrer_id'] = referrer['id']
 
     await db.registration_requests.insert_one(doc)
 

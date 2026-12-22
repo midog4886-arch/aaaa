@@ -13,8 +13,9 @@ from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime, timezone
 from bson import ObjectId
-import random
-import string
+import secrets
+from .member_portal import get_current_member
+from services.member_referrals import valid_referrer, clean_code
 
 router = APIRouter(prefix="/loyalty", tags=["Loyalty"])
 
@@ -77,10 +78,8 @@ class RedemptionStatusUpdate(BaseModel):
 # ============== Helper Functions ==============
 
 def generate_referral_code(member_name: str) -> str:
-    """Generate unique referral code"""
-    name_part = ''.join(c for c in member_name[:4].upper() if c.isalpha())
-    random_part = ''.join(random.choices(string.digits, k=4))
-    return f"{name_part}{random_part}"
+    """Generate a non-identifying code with enough entropy for sharing."""
+    return f"FR{secrets.token_hex(6).upper()}"
 
 def calculate_level(total_points: int, settings: dict) -> dict:
     """Calculate member level based on total points"""
@@ -216,6 +215,15 @@ async def get_member_points(member_id: str):
             "created_at": datetime.now(timezone.utc)
         }
         await db.member_points.insert_one(member_points)
+    elif not member_points.get('referral_code'):
+        referral_code = generate_referral_code('')
+        await db.member_points.update_one(
+            {'member_id': member_id, '$or': [
+                {'referral_code': {'$exists': False}}, {'referral_code': ''},
+            ]},
+            {'$set': {'referral_code': referral_code}},
+        )
+        member_points = await db.member_points.find_one({'member_id': member_id}) or member_points
     
     # Get level settings
     level_settings = await db.loyalty_settings.find_one({"type": "levels"})
@@ -230,6 +238,7 @@ async def get_member_points(member_id: str):
         "available_points": member_points.get('available_points', 0),
         "referral_code": member_points.get('referral_code', ''),
         "referral_count": member_points.get('referral_count', 0),
+        "referred_by": bool(member_points.get('referred_by')),
         "attendance_streak": member_points.get('attendance_streak', 0),
         **level_info
     }
@@ -570,62 +579,33 @@ async def update_redemption_status(redemption_id: str, update: RedemptionStatusU
 # ============== Referral Endpoints ==============
 
 class ReferralApply(BaseModel):
-    member_id: str
+    member_id: Optional[str] = None  # ignored; member identity comes from the portal token
     referral_code: str
 
 @router.post("/referral/apply")
-async def apply_referral_code(data: ReferralApply):
-    """Apply referral code for new member"""
-    member_id = data.member_id
-    referral_code = data.referral_code
-    
-    # Check if member already has a referrer
-    member_points = await db.member_points.find_one({"member_id": member_id})
-    if member_points and member_points.get('referred_by'):
-        raise HTTPException(status_code=400, detail="لقد استخدمت كود إحالة من قبل")
-    
-    # Find referrer
-    referrer = await db.member_points.find_one({"referral_code": referral_code.upper()})
+async def apply_referral_code(data: ReferralApply, current_member: dict = Depends(get_current_member)):
+    """Record a new member's referral; reward only after a first paid invoice."""
+    member_id = current_member['id']
+    if await db.invoices.count_documents({
+        'member_id': member_id, 'status': 'paid',
+        'items': {'$elemMatch': {'is_product': {'$ne': True}}},
+    }):
+        raise HTTPException(status_code=409, detail="كود الإحالة متاح قبل أول اشتراك مدفوع فقط")
+    referrer = await valid_referrer(db, clean_code(data.referral_code), new_phone=current_member.get('phone'))
     if not referrer:
-        raise HTTPException(status_code=404, detail="كود الإحالة غير صحيح")
-    
-    if referrer['member_id'] == member_id:
+        raise HTTPException(status_code=404, detail="كود الإحالة غير صحيح أو يخص نفس الأسرة")
+    if referrer['id'] == member_id:
         raise HTTPException(status_code=400, detail="لا يمكنك استخدام كود الإحالة الخاص بك")
-    
-    # Update new member
-    await db.member_points.update_one(
-        {"member_id": member_id},
-        {"$set": {"referred_by": referrer['member_id']}},
-        upsert=True
+    member_points = await db.member_points.find_one({'member_id': member_id})
+    if not member_points:
+        await get_member_points(member_id)
+    result = await db.member_points.update_one(
+        {'member_id': member_id, 'referred_by': None},
+        {'$set': {'referred_by': referrer['id']}},
     )
-    
-    # Award points to referrer
-    await db.member_points.update_one(
-        {"member_id": referrer['member_id']},
-        {"$inc": {"referral_count": 1}}
-    )
-    
-    await award_points(
-        referrer['member_id'],
-        "referral",
-        "مكافأة إحالة عضو جديد",
-        "New member referral bonus"
-    )
-    
-    # Notification to referrer
-    new_member = await db.members.find_one({"id": member_id}, {"_id": 0})
-    await db.member_notifications.insert_one({
-        "member_id": referrer['member_id'],
-        "title_ar": "🎉 عضو جديد استخدم كود الإحالة الخاص بك",
-        "title_en": "🎉 New member used your referral code",
-        "message_ar": f"قام {new_member.get('name_ar', 'عضو جديد') if new_member else 'عضو جديد'} بالتسجيل باستخدام كود الإحالة الخاص بك. تم إضافة نقاط المكافأة لحسابك!",
-        "message_en": f"{new_member.get('name_en', 'A new member') if new_member else 'A new member'} signed up using your referral code. Bonus points added to your account!",
-        "type": "loyalty",
-        "is_read": False,
-        "created_at": datetime.now(timezone.utc)
-    })
-    
-    return {"message": "تم تطبيق كود الإحالة بنجاح"}
+    if not result.modified_count:
+        raise HTTPException(status_code=409, detail="لقد استخدمت كود إحالة من قبل")
+    return {'message': 'تم حفظ الإحالة؛ تضاف المكافأة بعد دفع أول اشتراك'}
 
 # ============== Statistics Endpoints ==============
 
