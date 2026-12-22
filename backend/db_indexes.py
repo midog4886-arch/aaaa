@@ -155,6 +155,10 @@ INDEXES = {
         ([("member_id", 1), ("created_at", -1)], {}),
         ([("entity_type", 1), ("action", 1)], {}),
     ],
+    "ops_alerts": [
+        ([("event_key", 1)], {"unique": True, "name": "uniq_provider_failure_window",
+                               "partialFilterExpression": {"event_key": {"$type": "string"}}}),
+    ],
 }
 
 
@@ -172,5 +176,7 @@ async def ensure_indexes():
                 created += 1
             except Exception as e:
                 skipped += 1
-                logger.debug(f"Index skip {collection_name}{keys}: {e}")
-    logger.info(f"Indexes ensured: {created} created/verified, {skipped} skipped")
+                logger.warning("Index creation failed collection=%s keys=%s error=%s",
+                               collection_name, keys, type(e).__name__, exc_info=True)
+    logger.log(logging.WARNING if skipped else logging.INFO,
+               "Indexes ensured: %s created/verified, %s failed", created, skipped)

@@ -43,7 +43,7 @@ from services import whatsapp_bulk_jobs
 from services.campaign_daily_schedule import schedule_recipients, MAX_SCHEDULED_RECIPIENTS
 from services import campaign_inbox, registration_followups
 from services import campaign_inquiry_automation
-from services import whatsapp_phone_mirror
+from services import whatsapp_phone_mirror, waha_phone_mirror, operational_events
 from utils.phone import normalize_phone, phone_lookup_values
 from utils.member_photos import is_photo_url
 from .global_search import _member_overall_status
@@ -5914,80 +5914,34 @@ async def _phone_client(branch_id):
 
 
 def _waha_chat_snapshot_row(branch_id: str, row: dict, synced_at: str):
-    """Keep only phone-addressable chats and provider-confirmed unread counts."""
-    if not isinstance(row, dict):
-        return None
-    chat_id = row.get('id') or row.get('chatId')
-    if not isinstance(chat_id, str) or not re.fullmatch(r'\d+@c\.us', chat_id):
-        return None
-    raw_chat = row.get('_chat') if isinstance(row.get('_chat'), dict) else {}
-    unread = row.get('unreadCount')
-    if unread is None:
-        unread = raw_chat.get('unreadCount')
-    if isinstance(unread, bool) or not isinstance(unread, int) or unread < -1:
-        unread = None
-    elif unread == -1:
-        unread = 1
-    phone = chat_id.split('@')[0]
-    last = row.get('lastMessage') if isinstance(row.get('lastMessage'), dict) else {}
-    timestamp = last.get('timestamp') or row.get('timestamp')
-    try:
-        last_at = datetime.fromtimestamp(int(timestamp), timezone.utc).isoformat()
-    except (TypeError, ValueError, OverflowError, OSError):
-        last_at = None
-    data = {
-        'id': f'{branch_id}:{phone}', 'branch_id': branch_id, 'phone': phone,
-        'remote_jid': chat_id, 'provider': 'waha', 'phone_mirrored': True,
-        'phone_unread_known': unread is not None, 'phone_unread_count': unread,
-        'phone_synced_at': synced_at, 'recent_unread_count': None,
-    }
-    if unread is not None:
-        data['unread_count'] = unread
-    name = row.get('name')
-    if isinstance(name, str) and name.strip() and '@lid' not in name:
-        data['contact_name'] = name.strip()
-    if last:
-        body = last.get('body') or last.get('text')
-        data['last_message'] = body if isinstance(body, str) and body else f"[{last.get('type') or 'message'}]"
-        data['last_direction'] = 'outbound' if last.get('fromMe') else 'inbound'
-    if last_at:
-        data['last_message_at'] = last_at
-    return data
+    return waha_phone_mirror.chat_snapshot_row(branch_id, row, synced_at)
 
 
 def _waha_recent_unread_count(messages):
-    """Estimate unread incoming messages when WAHA exposes usable read evidence."""
-    if not isinstance(messages, list) or not messages:
-        return None
-    count = 0
-    for message in messages:
-        if not isinstance(message, dict):
-            return None
-        if message.get('fromMe') is True:
-            continue
-        if message.get('fromMe') is not False:
-            return None
-        if isinstance(message.get('isRead'), bool):
-            unread = not message['isRead']
-        elif isinstance(message.get('isUnread'), bool):
-            unread = message['isUnread']
-        elif message.get('ackName') in {'READ', 'PLAYED'}:
-            unread = False
-        elif message.get('ackName') in {'PENDING', 'SERVER', 'DEVICE'}:
-            unread = True
-        elif type(message.get('ack')) is int and message['ack'] >= 0:
-            unread = message['ack'] < 3
-        else:
-            return None
-        count += int(unread)
-    return count
+    return waha_phone_mirror.recent_unread_count(messages)
+
+
+async def _report_waha_failure(branch_id: str, kind: str, detail: str) -> None:
+    """Keep cached chats visible and rate-limit alerts for provider failures."""
+    logger.warning("WAHA %s failed branch=%s reason=%s", kind, branch_id, detail)
+    try:
+        await _db['whatsapp_phone_sync'].update_one(
+            {'branch_id': branch_id, 'provider': 'waha'},
+            {'$set': {'stale': True, 'last_error': detail,
+                      'last_failed_at': datetime.now(timezone.utc).isoformat()}},
+        )
+    except Exception:
+        logger.exception("Could not mark WAHA snapshot stale branch=%s", branch_id)
+    await operational_events.record_provider_failure(
+        _db, kind=kind, branch_id=branch_id, detail=detail,
+    )
 
 
 async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
     previous = await _db['whatsapp_phone_sync'].find_one(
         {'branch_id': branch_id, 'provider': 'waha'}, {'_id': 0}
     )
-    if previous and not force:
+    if previous and not force and not previous.get('stale'):
         try:
             if (datetime.now(timezone.utc) - datetime.fromisoformat(previous['synced_at'])).total_seconds() < 30:
                 return previous
@@ -5997,11 +5951,13 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
     session = config['waha_physical_session_id']
     client = WAHAClient()
     if not client.configured:
+        await _report_waha_failure(branch_id, 'waha_snapshot', 'not_configured')
         raise HTTPException(409, 'WAHA is not configured')
     rows = []
     for offset in range(0, 500, 100):
-        ok, page, _ = await client.chats_overview(session, limit=100, offset=offset)
+        ok, page, error = await client.chats_overview(session, limit=100, offset=offset)
         if not ok or not isinstance(page, list):
+            await _report_waha_failure(branch_id, 'waha_snapshot', error or 'invalid_chat_response')
             raise HTTPException(502, 'Could not load phone chats from WAHA')
         rows.extend(page)
         if len(page) < 100:
@@ -6009,6 +5965,7 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
     now = datetime.now(timezone.utc).isoformat()
     mapped = [item for row in rows if (item := _waha_chat_snapshot_row(branch_id, row, now))]
     if rows and not mapped:
+        await _report_waha_failure(branch_id, 'waha_snapshot', 'no_phone_chats')
         raise HTTPException(502, 'WAHA returned no phone-addressable chats')
     unknown = [item for item in mapped if not item['phone_unread_known']]
     if unknown:
@@ -6041,6 +5998,7 @@ async def _refresh_waha_chat_snapshot(branch_id: str, *, force: bool = False):
         ], ordered=False)
     state = {
         'branch_id': branch_id, 'provider': 'waha', 'enabled': True,
+        'stale': False, 'last_error': None,
         'synced_at': now, 'chats': len(mapped),
         'unread_chats': sum(1 for item in mapped if (item.get('phone_unread_count') or 0) > 0),
         'unknown_read_chats': sum(1 for item in mapped if not item['phone_unread_known']),
@@ -6092,6 +6050,7 @@ def _refresh_waha_snapshot_in_background(branch_id):
             await _refresh_waha_chat_snapshot(branch_id)
         except Exception:
             logger.exception("Background WAHA chat refresh failed for branch %s", branch_id)
+            await _report_waha_failure(branch_id, 'waha_snapshot', 'background_refresh_error')
 
     task = asyncio.create_task(refresh())
     _phone_snapshot_refresh_tasks[key] = task
@@ -6241,8 +6200,9 @@ async def list_cloud_inbox_conversations(
             else:
                 try:
                     waha_snapshot = await _refresh_waha_chat_snapshot(effective_branch)
-                except HTTPException:
-                    pass
+                except HTTPException as exc:
+                    logger.warning("WAHA snapshot unavailable branch=%s status=%s", effective_branch, exc.status_code)
+                    waha_snapshot = {'provider': 'waha', 'stale': True, 'chats': 0}
         else:
             phone_snapshot = await _db['whatsapp_phone_sync'].find_one(
                 {'branch_id': effective_branch, 'enabled': True, 'snapshot': {'$exists': True},
@@ -6393,10 +6353,11 @@ async def _import_waha_thread_history(conversation: dict) -> bool:
     if not branch_id or not re.fullmatch(r'\d+@c\.us', chat_id):
         return False
     config = await _require_waha_branch(branch_id)
-    ok, records, _ = await WAHAClient().chat_messages(
+    ok, records, error = await WAHAClient().chat_messages(
         config['waha_physical_session_id'], chat_id, limit=30,
     )
     if not ok or not isinstance(records, list):
+        await _report_waha_failure(branch_id, 'waha_history', error or 'invalid_message_response')
         return False
     now = datetime.now(timezone.utc).isoformat()
     operations = []
@@ -6406,34 +6367,10 @@ async def _import_waha_thread_history(conversation: dict) -> bool:
         message_id = _canonical_waha_message_id(record)
         if not message_id or not isinstance(record.get('fromMe'), bool):
             continue
-        try:
-            stamp = float(record.get('timestamp'))
-            if stamp > 1e12:
-                stamp /= 1000
-            created_at = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
-        except (TypeError, ValueError, OverflowError, OSError):
+        document = waha_phone_mirror.history_document(conversation, record, now, message_id)
+        if document is None:
             continue
-        raw_text = record.get('text')
-        body = record.get('body') or (
-            raw_text.get('body') if isinstance(raw_text, dict)
-            else raw_text if isinstance(raw_text, str) else ''
-        )
-        kind = record.get('type') or 'text'
-        media = record.get('media') if isinstance(record.get('media'), dict) else {}
-        document = _archive_pending_fields({
-            'id': str(uuid.uuid4()), 'conversation_id': conversation['id'],
-            'branch_id': branch_id, 'provider': 'waha',
-            'waha_message_id': message_id, 'provider_message_id': message_id,
-            'phone': conversation.get('phone'),
-            'direction': 'outbound' if record['fromMe'] else 'inbound',
-            'type': kind, 'body': body if isinstance(body, str) else '',
-            'media_id': media.get('url') if media else None,
-            'media_url': media.get('url') if media else None,
-            'mime_type': media.get('mimetype'), 'filename': media.get('filename'),
-            'status': 'sent' if record['fromMe'] else 'received',
-            'unread': False, 'created_at': created_at, 'received_at': now,
-            'source': 'phone_history', 'view_once': False,
-        })
+        document = _archive_pending_fields(document)
         operations.append(UpdateOne(
             {'branch_id': branch_id, 'provider': 'waha', 'waha_message_id': message_id},
             {'$setOnInsert': document}, upsert=True,
@@ -6458,10 +6395,12 @@ async def get_cloud_inbox_thread(
         try:
             if not await _import_waha_thread_history(conversation):
                 conversation['phone_history_stale'] = True
-        except HTTPException:
+        except HTTPException as exc:
+            await _report_waha_failure(conversation['branch_id'], 'waha_history', f'http_{exc.status_code}')
             conversation['phone_history_stale'] = True
         except Exception:
             logger.exception('WAHA phone history import failed for branch %s', conversation.get('branch_id'))
+            await _report_waha_failure(conversation['branch_id'], 'waha_history', 'history_import_error')
             conversation['phone_history_stale'] = True
     phone_history = None
     if conversation.get('phone_mirrored') and conversation.get('provider') == 'whatsflow':
