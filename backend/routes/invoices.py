@@ -10,6 +10,7 @@ import math
 import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from services.read_timing import ReadTiming
 
 logger = logging.getLogger(__name__)
 
@@ -357,6 +358,7 @@ async def get_invoices_page(
     current_user: dict = Depends(get_current_user),
 ):
     """Page and filter invoices before loading consent and member details."""
+    timing = ReadTiming('invoices.paged')
     branch_id = resolve_branch_filter(current_user, branch_filter)
     query = {"branch_id": branch_id} if branch_id else {}
     if q.strip():
@@ -384,6 +386,7 @@ async def get_invoices_page(
             query["created_at"]["$lte"] = end_date + "T23:59:59.999Z"
 
     total = await db.invoices.count_documents(query)
+    timing.mark('count')
     sort = [("created_at", -1), ("_id", -1)]
     if status == "due":
         today = datetime.now(ZoneInfo("Asia/Riyadh")).date().isoformat()
@@ -396,11 +399,14 @@ async def get_invoices_page(
         invoices = await db.invoices.aggregate(pipeline).to_list(page_size)
     else:
         invoices = await db.invoices.find(query, {"_id": 0}).sort(sort).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    timing.mark('fetch')
     await _enrich_invoice_list(invoices)
+    timing.mark('enrich')
     renewal_total = 0
     if renewal_only and total:
         rows = await db.invoices.aggregate([{"$match": query}, {"$group": {"_id": None, "total": {"$sum": "$total"}}}]).to_list(1)
         renewal_total = rows[0]["total"] if rows else 0
+    timing.mark('renewal_total')
     today = datetime.now(ZoneInfo("Asia/Riyadh")).date().isoformat()
     due_status = {"$in": ["$status", ["pending", "partial"]]}
     balance = {"$max": [0, {"$subtract": [{"$ifNull": ["$total", 0]}, {"$ifNull": ["$paid_amount", 0]}]}]}
@@ -411,7 +417,11 @@ async def get_invoices_page(
                     "partial_count": {"$sum": {"$cond": [{"$eq": ["$status", "partial"]}, 1, 0]}},
                     "overdue_count": {"$sum": {"$cond": [{"$and": [due_status, {"$ne": ["$payment_due_date", None]}, {"$lt": ["$payment_due_date", today]}]}, 1, 0]}}}}
     ]).to_list(1)
+    timing.mark('summary')
     summary = summary_rows[0] if summary_rows else {}
+    timing.finish(logger, page=page, page_size=page_size, rows=len(invoices),
+                  searched=bool(q.strip()), status=status, renewal_only=renewal_only,
+                  branch_scoped=bool(branch_id))
     return {"items": invoices, "total": total, "page": page, "page_size": page_size,
             "renewal_total": renewal_total,
             "summary": {"due_total": summary.get("due_total", 0),

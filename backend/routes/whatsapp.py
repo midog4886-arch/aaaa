@@ -44,6 +44,7 @@ from services.campaign_daily_schedule import schedule_recipients, MAX_SCHEDULED_
 from services import campaign_inbox, registration_followups
 from services import campaign_inquiry_automation
 from services import whatsapp_phone_mirror, waha_phone_mirror, operational_events
+from services.read_timing import ReadTiming
 from utils.phone import normalize_phone, phone_lookup_values
 from utils.member_photos import is_photo_url
 from .global_search import _member_overall_status
@@ -6178,6 +6179,7 @@ async def list_cloud_inbox_conversations(
     search: Optional[str] = None,
 ):
     _require_bulk_whatsapp_access(current_user)
+    timing = ReadTiming('whatsapp.conversations')
     # Resolve the selected branch for both views.  In particular, unread must
     # not silently turn a selected branch into a cross-branch aggregation.
     effective_branch = resolve_branch_filter(current_user, branch_filter)
@@ -6211,6 +6213,7 @@ async def list_cloud_inbox_conversations(
             if phone_snapshot:
                 _refresh_phone_snapshot_in_background(effective_branch)
                 scope_query['phone_snapshot'] = phone_snapshot['snapshot']
+    timing.mark('branch_scope')
     # The focused needs-reply view must see its bounded backfill before its
     # materialized predicate runs.  Other polling views run it concurrently so
     # a legacy migration never serializes the cloud/campaign reads.
@@ -6258,6 +6261,7 @@ async def list_cloud_inbox_conversations(
         if message_conversation_ids:
             identity_predicates.append({"id": {"$in": message_conversation_ids}})
         query["$or"] = identity_predicates
+    timing.mark('search')
 
     # All regular polling reads are bounded.  The full scoped counts use
     # server-side aggregation/counting, not the 200-row response page.
@@ -6295,6 +6299,7 @@ async def list_cloud_inbox_conversations(
             backfill_request,
         )
         rows, campaign_rows, needs_reply_count, unread_count, _ = gathered
+    timing.mark('rows_counts')
     for row in rows:
         row["needs_reply"] = row.get("needs_reply") is True
     merged = {row["id"]: row for row in rows}
@@ -6311,6 +6316,7 @@ async def list_cloud_inbox_conversations(
                 key: campaign[key] for key in campaign_inbox.PREVIEW_FIELDS
             })
     rows = sorted(merged.values(), key=lambda row: campaign_inbox.iso(row.get("last_message_at")), reverse=True)[:20000 if phone_snapshot else 200]
+    timing.mark('merge')
     rows = await _enrich_member_phone_matches(
         rows,
         current_user,
@@ -6318,6 +6324,7 @@ async def list_cloud_inbox_conversations(
         # an admin views conversations across multiple branches.
         member_branch=effective_branch,
     )
+    timing.mark('member_enrich')
     branch_ids = {
         row.get("branch_id")
         for row in rows
@@ -6337,6 +6344,10 @@ async def list_cloud_inbox_conversations(
     for row in rows:
         branch_id = row.get("branch_id")
         row["branch_name"] = branch_names.get(branch_id) or branch_id
+    timing.mark('branch_names')
+    timing.finish(logger, rows=len(rows), branch_scoped=bool(effective_branch),
+                  searched=bool(search_text), unread_only=unread_only,
+                  needs_reply_only=needs_reply_only, provider_snapshot=bool(phone_snapshot or waha_snapshot))
     return {
         "conversations": rows,
         "unread_count": unread_count,
@@ -6385,12 +6396,14 @@ async def get_cloud_inbox_thread(
     conversation_id: str, current_user: dict = Depends(get_current_user)
 ):
     _require_bulk_whatsapp_access(current_user)
+    timing = ReadTiming('whatsapp.thread')
     conversation = await _db["whatsapp_cloud_conversations"].find_one(
         {"id": conversation_id}, {"_id": 0}
     )
     if not conversation:
         conversation = await _campaign_conversation(conversation_id, current_user)
     _assert_branch_access(current_user, conversation.get("branch_id"))
+    timing.mark('conversation_lookup')
     if conversation.get('phone_mirrored') and conversation.get('provider') == 'waha':
         try:
             if not await _import_waha_thread_history(conversation):
@@ -6402,6 +6415,7 @@ async def get_cloud_inbox_thread(
             logger.exception('WAHA phone history import failed for branch %s', conversation.get('branch_id'))
             await _report_waha_failure(conversation['branch_id'], 'waha_history', 'history_import_error')
             conversation['phone_history_stale'] = True
+    timing.mark('waha_history')
     phone_history = None
     if conversation.get('phone_mirrored') and conversation.get('provider') == 'whatsflow':
         cloud_rows = await _db['whatsapp_cloud_messages'].find({
@@ -6438,6 +6452,7 @@ async def get_cloud_inbox_thread(
                 include_candidates=True,
             ),
         )
+    timing.mark('messages_and_member')
     # Load the newest page, then restore chronological order for rendering.
     # The extra row is only a completeness sentinel and is never marked read.
     fetched_complete = len(cloud_rows) <= 500
@@ -6463,8 +6478,11 @@ async def get_cloud_inbox_thread(
                 include_candidates=True,
             ),
         )
+    timing.mark('mark_read_and_enrich')
     conversation = enriched[0]
     conversation["branch_name"] = (branch or {}).get("name")
+    timing.finish(logger, messages=len(messages), provider=conversation.get('provider'),
+                  phone_mirrored=bool(conversation.get('phone_mirrored')))
     return {"conversation": conversation, "messages": messages,
             "phone_history": phone_history}
 
