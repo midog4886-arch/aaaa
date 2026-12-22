@@ -80,8 +80,9 @@
   },
   "scripts": {
     "start": "craco start",
-    "build": "npm run test:whatsflow && craco build",
+    "build": "npm run test:whatsflow && npm run test:predeploy && craco build",
     "test": "craco test",
+    "test:predeploy": "craco test --watchAll=false --runInBand --runTestsByPath src/components/PaymentLinksPanel.test.jsx",
     "test:whatsflow": "craco test --watchAll=false --runInBand --runTestsByPath src/pages/__tests__/BranchesPage.whatsflow.test.js src/pages/__tests__/WhatsAppBulkPage.whatsflow.test.js"
   },
   "browserslist": {

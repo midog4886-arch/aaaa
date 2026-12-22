@@ -33,7 +33,8 @@ COPY scripts/recover_four_post_migration.py ./scripts/recover_four_post_migratio
 COPY backend/scripts/repair_duplicate_closure_2026.py ./scripts/repair_duplicate_closure_2026.py
 COPY backend/scripts/backfill_waha_inbound.py ./scripts/backfill_waha_inbound.py
 
-# A failing registration-to-card workflow stops the image build before deploy.
+# Fast, deterministic checks for registration, invoices, attendance, WhatsApp,
+# and branch permissions stop the image build before deploy.
 # The test layer is separate, so pytest and test fixtures stay out of production.
 FROM backend-base AS backend-tests
 RUN pip install --no-cache-dir pytest==8.4.2
@@ -44,6 +45,15 @@ RUN MONGO_URL=mongodb://127.0.0.1:27017 MONGO_TLS=false SESSION_SECRET=predeploy
     tests/test_registration_forms_unit.py \
     tests/test_registration_journey.py \
     tests/test_invoice_pay_notify_unit.py -q \
+    && python -m pytest \
+    tests/test_invoice_pagination.py \
+    tests/test_invoice_list_consent_status.py \
+    tests/test_attendance_unit.py \
+    tests/test_whatsapp_phone_mirror.py \
+    tests/test_operational_events.py \
+    tests/test_waha_client.py \
+    tests/test_global_search_permissions.py \
+    tests/test_messages_branch_scope.py -q \
     && touch /tmp/predeploy-tests-passed
 
 FROM backend-base
