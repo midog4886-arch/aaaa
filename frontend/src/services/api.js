@@ -275,6 +275,7 @@ export const socialAPI = {
 // Invoices API
 export const invoicesAPI = {
   getAll: (params = {}) => axios.get(`${API}/invoices`, { params }),
+  getPage: (params = {}) => axios.get(`${API}/invoices/paged`, { params }),
   getById: (id) => axios.get(`${API}/invoices/${id}`),
   getPaymentNotice: (id) => axios.get(`${API}/invoices/${id}/payment-notice`),
   getRegistrationConsent: (id) => axios.get(`${API}/invoices/${id}/registration-consent`),

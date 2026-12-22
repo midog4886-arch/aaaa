@@ -1,5 +1,5 @@
 """Invoices routes"""
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 import uuid
@@ -7,7 +7,9 @@ import asyncio
 import logging
 import copy
 import math
+import re
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
@@ -234,46 +236,7 @@ async def _rollback_unpaid_registration_invoice(invoice_id: str):
 
 # ============ ROUTES ============
 
-@router.get("", response_model=List[Invoice])
-async def get_invoices(
-    member_id: Optional[str] = None,
-    status: Optional[str] = None,
-    invoice_number: Optional[str] = None,
-    phone: Optional[str] = None,
-    activity_id: Optional[str] = None,
-    start_date: Optional[str] = None,
-    end_date: Optional[str] = None,
-    branch_filter: Optional[str] = None,
-    current_user: dict = Depends(get_current_user)
-):
-    """Get all invoices with optional filters"""
-    query = {}
-
-    # Branch filtering — fail-closed for non-admins without a branch_id
-    effective_branch = resolve_branch_filter(current_user, branch_filter)
-    if effective_branch:
-        query["branch_id"] = effective_branch
-    
-    if member_id:
-        query["member_id"] = member_id
-    if status:
-        query["status"] = status
-    if invoice_number:
-        query["id"] = {"$regex": invoice_number, "$options": "i"}
-    if phone:
-        query["customer_phone"] = {"$regex": phone}
-    if activity_id:
-        query["items.activity_id"] = activity_id
-    if start_date:
-        query["created_at"] = {"$gte": start_date}
-    if end_date:
-        if "created_at" in query:
-            query["created_at"]["$lte"] = end_date
-        else:
-            query["created_at"] = {"$lte": end_date}
-    
-    invoices = await db.invoices.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    
+async def _enrich_invoice_list(invoices: list) -> None:
     # Surface the current signed-form state in the invoice list without one
     # request per row. Compare against the saved invoice before display-only
     # member details are added below (those are not part of its signed snapshot).
@@ -335,7 +298,126 @@ async def get_invoices(
                     inv["guardian_name"] = members_map[mid].get("guardian_name", "")
     
     await _enrich_branch_names(invoices)
+
+
+@router.get("", response_model=List[Invoice])
+async def get_invoices(
+    member_id: Optional[str] = None,
+    status: Optional[str] = None,
+    invoice_number: Optional[str] = None,
+    phone: Optional[str] = None,
+    activity_id: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    branch_filter: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    """Get all invoices with optional filters"""
+    query = {}
+
+    # Branch filtering — fail-closed for non-admins without a branch_id
+    effective_branch = resolve_branch_filter(current_user, branch_filter)
+    if effective_branch:
+        query["branch_id"] = effective_branch
+
+    if member_id:
+        query["member_id"] = member_id
+    if status:
+        query["status"] = status
+    if invoice_number:
+        query["id"] = {"$regex": invoice_number, "$options": "i"}
+    if phone:
+        query["customer_phone"] = {"$regex": phone}
+    if activity_id:
+        query["items.activity_id"] = activity_id
+    if start_date:
+        query["created_at"] = {"$gte": start_date}
+    if end_date:
+        if "created_at" in query:
+            query["created_at"]["$lte"] = end_date
+        else:
+            query["created_at"] = {"$lte": end_date}
+
+    invoices = await db.invoices.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+
+    await _enrich_invoice_list(invoices)
     return invoices
+
+@router.get("/paged")
+async def get_invoices_page(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=100),
+    q: str = "",
+    status: str = "all",
+    renewal_only: bool = False,
+    activity_id: str = "",
+    start_date: str = "",
+    end_date: str = "",
+    branch_filter: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Page and filter invoices before loading consent and member details."""
+    branch_id = resolve_branch_filter(current_user, branch_filter)
+    query = {"branch_id": branch_id} if branch_id else {}
+    if q.strip():
+        pattern = re.escape(q.strip())
+        query["$or"] = [{field: {"$regex": pattern, "$options": "i"}}
+                        for field in ("member_name", "customer_name", "customer_name_ar", "customer_phone", "id", "invoice_number")]
+    if status == "due":
+        query["status"] = {"$in": ["pending", "partial"]}
+        query["$expr"] = {"$gt": [{"$subtract": [{"$ifNull": ["$total", 0]}, {"$ifNull": ["$paid_amount", 0]}]}, 0]}
+    elif status != "all":
+        query["status"] = status
+    if renewal_only:
+        renewal = {"$or": [{"is_renewal": True}, {"notes": {"$regex": "تجديد"}}]}
+        if "$or" in query:
+            query["$and"] = [renewal]
+        else:
+            query.update(renewal)
+    if activity_id and activity_id != "all":
+        query["items.activity_id"] = activity_id
+    if start_date or end_date:
+        query["created_at"] = {}
+        if start_date:
+            query["created_at"]["$gte"] = start_date
+        if end_date:
+            query["created_at"]["$lte"] = end_date + "T23:59:59.999Z"
+
+    total = await db.invoices.count_documents(query)
+    sort = [("created_at", -1), ("_id", -1)]
+    if status == "due":
+        today = datetime.now(ZoneInfo("Asia/Riyadh")).date().isoformat()
+        # Put overdue balances first without loading all invoices in Python.
+        pipeline = [{"$match": query}, {"$addFields": {"_overdue": {"$cond": [
+            {"$and": [{"$ne": ["$payment_due_date", None]}, {"$lt": ["$payment_due_date", today]}]}, 1, 0]} }},
+            {"$sort": {"_overdue": -1, "created_at": -1, "_id": -1}},
+            {"$skip": (page - 1) * page_size}, {"$limit": page_size},
+            {"$project": {"_id": 0, "_overdue": 0}}]
+        invoices = await db.invoices.aggregate(pipeline).to_list(page_size)
+    else:
+        invoices = await db.invoices.find(query, {"_id": 0}).sort(sort).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    await _enrich_invoice_list(invoices)
+    renewal_total = 0
+    if renewal_only and total:
+        rows = await db.invoices.aggregate([{"$match": query}, {"$group": {"_id": None, "total": {"$sum": "$total"}}}]).to_list(1)
+        renewal_total = rows[0]["total"] if rows else 0
+    today = datetime.now(ZoneInfo("Asia/Riyadh")).date().isoformat()
+    due_status = {"$in": ["$status", ["pending", "partial"]]}
+    balance = {"$max": [0, {"$subtract": [{"$ifNull": ["$total", 0]}, {"$ifNull": ["$paid_amount", 0]}]}]}
+    summary_rows = await db.invoices.aggregate([
+        {"$match": {"branch_id": branch_id} if branch_id else {}},
+        {"$group": {"_id": None,
+                    "due_total": {"$sum": {"$cond": [due_status, balance, 0]}},
+                    "partial_count": {"$sum": {"$cond": [{"$eq": ["$status", "partial"]}, 1, 0]}},
+                    "overdue_count": {"$sum": {"$cond": [{"$and": [due_status, {"$ne": ["$payment_due_date", None]}, {"$lt": ["$payment_due_date", today]}]}, 1, 0]}}}}
+    ]).to_list(1)
+    summary = summary_rows[0] if summary_rows else {}
+    return {"items": invoices, "total": total, "page": page, "page_size": page_size,
+            "renewal_total": renewal_total,
+            "summary": {"due_total": summary.get("due_total", 0),
+                        "partial_count": summary.get("partial_count", 0),
+                        "overdue_count": summary.get("overdue_count", 0)}}
+
 
 @router.get("/search")
 async def search_invoices(

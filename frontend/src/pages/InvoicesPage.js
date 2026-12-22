@@ -68,6 +68,7 @@ export const InvoicesPage = () => {
   const loadSequenceRef = useRef(0);
   const lastAutoRefreshRef = useRef(0);
   const displayedBranchRef = useRef(null);
+  const supplementalBranchRef = useRef(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
@@ -81,6 +82,11 @@ export const InvoicesPage = () => {
   const [activeTab, setActiveTab] = useState('invoices');
   const [invoicePage, setInvoicePage] = useState(1);
   const invoicesPerPage = 30;
+  const [invoiceTotal, setInvoiceTotal] = useState(0);
+  const [renewalTotal, setRenewalTotal] = useState(0);
+  const [invoiceSummary, setInvoiceSummary] = useState({ due_total: 0, partial_count: 0, overdue_count: 0 });
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300); return () => clearTimeout(timer); }, [searchTerm]);
 
   const [isAddMemberDialogOpen, setIsAddMemberDialogOpen] = useState(false);
   const [addMemberSource, setAddMemberSource] = useState('invoice');
@@ -101,8 +107,16 @@ export const InvoicesPage = () => {
     }
     const branchParams = selectedBranchId && selectedBranchId !== 'all' ? { branch_filter: selectedBranchId } : {};
     try {
-      const invRes = await invoicesAPI.getAll(branchParams);
-      if (sequence === loadSequenceRef.current) setInvoices(invRes.data || []);
+      const invRes = await invoicesAPI.getPage({ ...branchParams, page: invoicePage, page_size: invoicesPerPage,
+        q: debouncedSearch, status: filterStatus, renewal_only: filterRenewalOnly,
+        activity_id: filterActivity === 'all' ? '' : filterActivity,
+        start_date: filterStartDate, end_date: filterEndDate });
+      if (sequence === loadSequenceRef.current) {
+        setInvoices(invRes.data?.items || []);
+        setInvoiceTotal(invRes.data?.total || 0);
+        setRenewalTotal(invRes.data?.renewal_total || 0);
+        setInvoiceSummary(invRes.data?.summary || { due_total: 0, partial_count: 0, overdue_count: 0 });
+      }
     } catch {
       if (sequence === loadSequenceRef.current) toast.error(t('error'));
     } finally {
@@ -128,7 +142,11 @@ export const InvoicesPage = () => {
     }));
   };
 
-  useEffect(() => { loadData(); }, [selectedBranchId]);
+  useEffect(() => {
+    const branchChanged = supplementalBranchRef.current !== selectedBranchId;
+    supplementalBranchRef.current = selectedBranchId;
+    loadData(!branchChanged);
+  }, [selectedBranchId, invoicePage, debouncedSearch, filterStatus, filterRenewalOnly, filterActivity, filterStartDate, filterEndDate]);
 
   useEffect(() => {
     const refreshWhenReturning = () => {
@@ -177,20 +195,10 @@ export const InvoicesPage = () => {
 
   const todayRiyadh = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
-  const filteredInvoices = useMemo(() => invoices.filter(inv => {
-    const matchSearch = !searchTerm || inv.member_name?.toLowerCase().includes(searchTerm.toLowerCase()) || inv.id?.includes(searchTerm) || inv.customer_phone?.includes(searchTerm);
-    const matchStatus = filterStatus === 'all' || (filterStatus === 'due' ? ['pending', 'partial'].includes(inv.status) && ((inv.total || 0) - (inv.paid_amount || 0)) > 0 : inv.status === filterStatus);
-    const isRenewalInv = inv.is_renewal || (inv.notes || '').includes('تجديد');
-    const matchRenewal = !filterRenewalOnly || isRenewalInv;
-    const matchActivity = filterActivity === 'all' || inv.items?.some(item => item.activity_id === filterActivity);
-    const invDate = inv.created_at ? inv.created_at.split('T')[0] : '';
-    const matchStart = !filterStartDate || invDate >= filterStartDate;
-    const matchEnd = !filterEndDate || invDate <= filterEndDate;
-    return matchSearch && matchStatus && matchRenewal && matchActivity && matchStart && matchEnd;
-  }).sort((a, b) => filterStatus === 'due' ? Number(Boolean(b.payment_due_date && b.payment_due_date < todayRiyadh)) - Number(Boolean(a.payment_due_date && a.payment_due_date < todayRiyadh)) : 0), [invoices, searchTerm, filterStatus, filterRenewalOnly, filterActivity, filterStartDate, filterEndDate, todayRiyadh]);
-  const invoicePageCount = Math.max(1, Math.ceil(filteredInvoices.length / invoicesPerPage));
+  const filteredInvoices = invoices;
+  const invoicePageCount = Math.max(1, Math.ceil(invoiceTotal / invoicesPerPage));
   const visibleInvoicePage = Math.min(invoicePage, invoicePageCount);
-  const visibleInvoices = useMemo(() => filteredInvoices.slice((visibleInvoicePage - 1) * invoicesPerPage, visibleInvoicePage * invoicesPerPage), [filteredInvoices, visibleInvoicePage]);
+  const visibleInvoices = filteredInvoices;
   useEffect(() => { setInvoicePage(1); }, [selectedBranchId, searchTerm, filterStatus, filterRenewalOnly, filterActivity, filterStartDate, filterEndDate]);
 
   const qrCardHook = useQRCardPrint({ language });
@@ -461,22 +469,22 @@ export const InvoicesPage = () => {
 
           <TabsContent value="invoices">
             <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="invoice-balance-summary">
-              <button type="button" onClick={() => setFilterStatus('due')} className="rounded-xl border bg-white p-3 text-start text-sm">مبالغ مستحقة<strong className="block text-xl text-amber-700">{invoices.filter(i => ['pending', 'partial'].includes(i.status)).reduce((sum, i) => sum + Math.max(0, (i.total || 0) - (i.paid_amount || 0)), 0).toFixed(2)} ر.س</strong></button>
-              <button type="button" onClick={() => setFilterStatus('partial')} className="rounded-xl border bg-white p-3 text-start text-sm">مدفوعة جزئيًا<strong className="block text-xl">{invoices.filter(i => i.status === 'partial').length}</strong></button>
-              <button type="button" onClick={() => setFilterStatus('due')} className="rounded-xl border bg-white p-3 text-start text-sm">متأخرة عن موعد السداد<strong className="block text-xl text-red-600">{invoices.filter(i => ['pending', 'partial'].includes(i.status) && i.payment_due_date && i.payment_due_date < todayRiyadh).length}</strong></button>
+              <button type="button" onClick={() => setFilterStatus('due')} className="rounded-xl border bg-white p-3 text-start text-sm">مبالغ مستحقة<strong className="block text-xl text-amber-700">{Number(invoiceSummary.due_total || 0).toFixed(2)} ر.س</strong></button>
+              <button type="button" onClick={() => setFilterStatus('partial')} className="rounded-xl border bg-white p-3 text-start text-sm">مدفوعة جزئيًا<strong className="block text-xl">{invoiceSummary.partial_count || 0}</strong></button>
+              <button type="button" onClick={() => setFilterStatus('due')} className="rounded-xl border bg-white p-3 text-start text-sm">متأخرة عن موعد السداد<strong className="block text-xl text-red-600">{invoiceSummary.overdue_count || 0}</strong></button>
             </div>
             {filterRenewalOnly && (
               <div className="mb-3 flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-4 py-2 text-sm text-purple-800" data-testid="renewal-summary-bar">
                 <RefreshCcw className="w-4 h-4" />
                 <span className="font-semibold">
                   {language === 'ar'
-                    ? `${filteredInvoices.length} فاتورة تجديد — الإجمالي ${filteredInvoices.reduce((s, inv) => s + (inv.total || 0), 0).toFixed(2)} ر.س`
-                    : `${filteredInvoices.length} renewal invoice(s) — total ${filteredInvoices.reduce((s, inv) => s + (inv.total || 0), 0).toFixed(2)} SAR`}
+                    ? `${invoiceTotal} فاتورة تجديد — الإجمالي ${Number(renewalTotal).toFixed(2)} ر.س`
+                    : `${invoiceTotal} renewal invoice(s) — total ${Number(renewalTotal).toFixed(2)} SAR`}
                 </span>
               </div>
             )}
-            {filteredInvoices.length > invoicesPerPage && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} من ${filteredInvoices.length} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} of ${filteredInvoices.length} invoices`}</span>
+            {invoiceTotal > invoicesPerPage && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, invoiceTotal)} من ${invoiceTotal} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, invoiceTotal)} of ${invoiceTotal} invoices`}</span>
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" disabled={visibleInvoicePage <= 1} onClick={() => setInvoicePage(page => Math.max(1, page - 1))}>{language === 'ar' ? 'السابق' : 'Previous'}</Button>
                 <span>{visibleInvoicePage} / {invoicePageCount}</span>
@@ -583,8 +591,8 @@ export const InvoicesPage = () => {
                 </div>
               </CardContent>
             </Card>
-            {filteredInvoices.length > invoicesPerPage && <nav aria-label={language === 'ar' ? 'صفحات الفواتير' : 'Invoice pages'} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm">
-              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} من ${filteredInvoices.length} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, filteredInvoices.length)} of ${filteredInvoices.length} invoices`}</span>
+            {invoiceTotal > invoicesPerPage && <nav aria-label={language === 'ar' ? 'صفحات الفواتير' : 'Invoice pages'} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-3 text-sm">
+              <span>{language === 'ar' ? `عرض ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, invoiceTotal)} من ${invoiceTotal} فاتورة` : `Showing ${(visibleInvoicePage - 1) * invoicesPerPage + 1}–${Math.min(visibleInvoicePage * invoicesPerPage, invoiceTotal)} of ${invoiceTotal} invoices`}</span>
               <div className="flex items-center gap-2">
                 <Button variant="outline" size="sm" disabled={visibleInvoicePage <= 1} onClick={() => { setInvoicePage(page => Math.max(1, page - 1)); invoiceTableTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{language === 'ar' ? 'السابق' : 'Previous'}</Button>
                 <span>{visibleInvoicePage} / {invoicePageCount}</span>
