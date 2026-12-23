@@ -41,11 +41,12 @@ FROM backend-base AS backend-tests
 RUN pip install --no-cache-dir pytest==8.4.2
 COPY backend/tests ./tests
 COPY --from=frontend-builder /app/frontend/build ./static
-RUN MONGO_URL=mongodb://127.0.0.1:27017 MONGO_TLS=false SESSION_SECRET=predeploy-test \
+RUN export MONGO_URL=mongodb://127.0.0.1:27017 MONGO_TLS=false SESSION_SECRET=predeploy-test; \
     python -m pytest \
     tests/test_registration_forms_unit.py \
     tests/test_registration_journey.py \
-    tests/test_invoice_pay_notify_unit.py -q \
+    tests/test_invoice_pay_notify_unit.py \
+    tests/test_member_referrals.py -q \
     && python -m pytest \
     tests/test_invoice_pagination.py \
     tests/test_invoice_list_consent_status.py \
