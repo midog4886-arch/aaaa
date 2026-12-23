@@ -862,6 +862,7 @@ export const rentalsAPI = {
   updateCoach: (id, data) => axios.put(`${API}/rentals/coaches/${id}`, data),
   deleteCoach: (id) => axios.delete(`${API}/rentals/coaches/${id}`),
   getBookings: (params = {}) => axios.get(`${API}/rentals/bookings`, { params }),
+  getBookingExtensionTemplate: (id) => axios.get(`${API}/rentals/bookings/${id}/extension-template`),
   createBooking: (data) => axios.post(`${API}/rentals/bookings`, data),
   previewBooking: (data) => axios.post(`${API}/rentals/bookings/preview`, data),
   updateBooking: (id, data) => axios.put(`${API}/rentals/bookings/${id}`, data),

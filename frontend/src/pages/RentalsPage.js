@@ -173,6 +173,7 @@ export default function RentalsPage() {
 
   // Booking dialog
   const [showBooking, setShowBooking] = useState(false);
+  const [extensionSource, setExtensionSource] = useState(null);
   const emptyBooking = {
     coach_id: '', branch_id: '', recurring: false, date: todayStr(),
     start_date: todayStr(), end_date: '', days: [], start_hour: 17,
@@ -692,7 +693,15 @@ export default function RentalsPage() {
   const bookingTotal = useMemo(() => bookings.filter(b => b.status !== 'cancelled').reduce((s, b) => s + (b.total_amount || 0), 0), [bookings]);
   const bookingUnpaid = useMemo(() => bookings.filter(b => b.status !== 'cancelled' && b.payment_status === 'unpaid').reduce((s, b) => s + (b.total_amount || 0), 0), [bookings]);
   const bookingPaid = bookingTotal - bookingUnpaid;
-  const openNewBooking = () => { setBk({ ...emptyBooking, branch_id: activeBranchId }); setConflicts(null); setShowBooking(true); };
+  const openNewBooking = () => { setExtensionSource(null); setBk({ ...emptyBooking, branch_id: activeBranchId }); setConflicts(null); setShowBooking(true); };
+  const extendBooking = async booking => {
+    try {
+      const { data } = await rentalsAPI.getBookingExtensionTemplate(booking.id);
+      setExtensionSource({ lastDate: data.last_date, coachName: booking.coach_name });
+      setBk({ ...emptyBooking, ...data, recurring: true, end_date: addDays(data.start_date, 27) });
+      setShowBooking(true);
+    } catch (error) { toast.error(errDetail(error)); }
+  };
 
   return (
     <Layout>
@@ -816,6 +825,7 @@ export default function RentalsPage() {
                             <div>{b.orientation === 'width' ? t('عرض', 'Width') : t('طول', 'Length')}{b.persons_count != null ? ` · ${b.persons_count} ${t('أطفال', 'children')}` : ''}</div>
                             <div className="mt-1 flex flex-wrap gap-1">
                               <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openScheduleEdit(b)}>{t('تعديل الموعد والحارة', 'Edit time and lane')}</button>
+                              {b.recurring_group_id && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => extendBooking(b)}>{t('تمديد الحجز', 'Extend booking')}</button>}
                               {b.payment_status === 'unpaid' && <button type="button" className="rounded border border-current/20 px-1.5 py-0.5 text-xs font-semibold hover:bg-white/70" onClick={() => openEditBooking(b, true)}>{t('تعديل عدد هذه الحصة', 'Edit this session count')}</button>}
                               {isAdmin && b.payment_status !== 'paid' && <button type="button" className="rounded border border-red-300 bg-white/60 px-1.5 py-0.5 text-xs font-semibold text-red-700 hover:bg-red-50" onClick={() => deleteBooking(b, true)}>{t('حذف هذه الحصة', 'Delete this session')}</button>}
                             </div>
@@ -915,6 +925,7 @@ export default function RentalsPage() {
                       <td className="p-3">
                         <div className="flex items-center gap-1 whitespace-nowrap">
                           {b.status !== 'cancelled' && <Button size="sm" variant="outline" className="h-8 w-8 p-0" title={t('تعديل الموعد والحارة', 'Edit time and lane')} aria-label={t('تعديل الموعد والحارة', 'Edit time and lane')} onClick={() => openScheduleEdit(b)}><CalendarDays className="w-4 h-4 text-indigo-600" /></Button>}
+                          {b.status !== 'cancelled' && b.recurring_group_id && <Button size="sm" variant="outline" className="h-8" onClick={() => extendBooking(b)}>{t('تمديد', 'Extend')}</Button>}
                           {b.status !== 'cancelled' && b.payment_status === 'unpaid' && (
                             <Button size="sm" variant="outline" className="h-8 w-8 p-0" title={t('تعديل العدد', 'Edit persons')} aria-label={t('تعديل العدد', 'Edit persons')} onClick={() => openEditBooking(b)} data-testid={`button-edit-booking-${b.id}`}><Pencil className="w-4 h-4 text-blue-600" /></Button>
                           )}
@@ -1085,7 +1096,8 @@ export default function RentalsPage() {
         {/* ===== Booking dialog ===== */}
         <Dialog open={showBooking} onOpenChange={setShowBooking}>
           <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" dir={ar ? 'rtl' : 'ltr'}>
-            <DialogHeader><DialogTitle>{t('حجز تأجير جديد', 'New rental booking')}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{extensionSource ? t('تمديد الحجز', 'Extend booking') : t('حجز تأجير جديد', 'New rental booking')}</DialogTitle></DialogHeader>
+            {extensionSource && <p className="text-sm text-muted-foreground">{t(`آخر حصة للمدرب ${extensionSource.coachName} في ${extensionSource.lastDate}. راجع المواعيد وحدد تاريخ نهاية التمديد؛ ستُنشأ حجوزات جديدة دون تغيير القديمة.`, `Last session for ${extensionSource.coachName}: ${extensionSource.lastDate}. Review the schedule and end date; new bookings will be created without changing existing ones.`)}</p>}
             <div className="space-y-3">
               <div>
                 <Label>{t('المدرب الخارجي', 'External coach')}</Label>

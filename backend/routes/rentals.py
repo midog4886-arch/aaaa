@@ -459,6 +459,47 @@ async def list_bookings(
     return bookings
 
 
+@router.get("/bookings/{booking_id}/extension-template")
+async def booking_extension_template(booking_id: str, current_user: dict = Depends(get_current_user)):
+    await require_permission(current_user, "rentals")
+    query = {"id": booking_id}
+    effective_branch = resolve_branch_filter(current_user, None)
+    if effective_branch:
+        query["branch_id"] = effective_branch
+    selected = await db.rental_bookings.find_one(query, {"_id": 0})
+    if not selected or selected.get("status") == "cancelled":
+        raise HTTPException(status_code=404, detail="الحجز غير موجود")
+    group_id = selected.get("recurring_group_id")
+    if not group_id:
+        raise HTTPException(status_code=400, detail="هذا الحجز غير أسبوعي")
+    group = await db.rental_bookings.find(
+        {"recurring_group_id": group_id, "branch_id": selected["branch_id"], "status": {"$ne": "cancelled"}},
+        {"_id": 0},
+    ).sort("date", 1).to_list(2000)
+    if not group:
+        raise HTTPException(status_code=404, detail="لا توجد حصص نشطة لهذا الحجز")
+    latest_by_day = {}
+    for booking in group:
+        latest_by_day[booking["weekday"]] = booking
+    last = group[-1]
+    start_date = (datetime.strptime(last["date"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    return {
+        "last_date": last["date"], "start_date": start_date,
+        "coach_id": selected["coach_id"], "branch_id": selected["branch_id"],
+        "days": [day for day in WEEKDAYS if day in latest_by_day],
+        "start_hour": last["start_hour"], "duration_hours": last.get("duration_hours", 1),
+        "day_hours": {day: row["start_hour"] for day, row in latest_by_day.items()},
+        "day_durations": {day: row.get("duration_hours", 1) for day, row in latest_by_day.items()},
+        "persons_count": last.get("persons_count", 0),
+        "day_persons": {day: row.get("persons_count", 0) for day, row in latest_by_day.items()},
+        "lane_number": last.get("lane_number", 1), "lane_numbers": last.get("lane_numbers") or [last.get("lane_number", 1)],
+        "orientation": last.get("orientation", "length"),
+        "pricing_mode": last.get("pricing_mode", "hourly"),
+        "hourly_rate": last.get("hourly_rate", 0), "person_rate": last.get("person_rate", 0),
+        "fixed_amount": last.get("fixed_amount", 0), "notes": last.get("notes", ""),
+    }
+
+
 @router.post("/bookings")
 async def create_booking(data: BookingCreate, current_user: dict = Depends(get_current_user)):
     await require_permission(current_user, "rentals")
