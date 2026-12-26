@@ -3,10 +3,14 @@ import axios from 'axios';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useNavigate } from 'react-router-dom';
+import { whatsappAPI } from '../services/api';
+import { toWhatsAppNumber, whatsappChatUrl } from '../utils/whatsapp';
 
 export default function FutureActivityWaitingList({ activities, branches }) {
   const { selectedBranchId, user } = useAuth();
   const { language } = useLanguage();
+  const navigate = useNavigate();
   const ar = language === 'ar';
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -45,6 +49,23 @@ export default function FutureActivityWaitingList({ activities, branches }) {
     catch (e) { toast.error(e.response?.data?.detail || (ar ? 'تعذر إزالة الطلب' : 'Could not remove request')); }
     finally { setSaving(false); }
   };
+  const openSavedChat = async row => {
+    const number = toWhatsAppNumber(row.phone);
+    if (!number || !row.branch_id) return;
+    try {
+      const response = await whatsappAPI.getCloudInboxConversations(row.branch_id, false, false, number.slice(-9));
+      const conversation = (response.data?.conversations || []).find(item =>
+        item.branch_id === row.branch_id && toWhatsAppNumber(item.phone) === number
+      );
+      if (conversation) {
+        navigate(`/admin/whatsapp?conversation=${encodeURIComponent(conversation.id)}&branch=${encodeURIComponent(row.branch_id)}`);
+      } else {
+        toast.info(ar ? 'لا توجد محادثة مسجلة لهذا الرقم بعد. استخدم زر واتساب لبدء محادثة.' : 'No saved chat for this number yet. Use WhatsApp to start one.');
+      }
+    } catch {
+      toast.error(ar ? 'تعذر فتح محادثة النظام الآن' : 'Could not open the saved chat');
+    }
+  };
   const visibleActivities = activities.filter(a => !a.branch_id || a.branch_id === (currentBranch || branchId) || (!currentBranch && !branchId));
   return <section className="rounded-xl border bg-white p-4 shadow-sm" aria-label={ar ? 'قائمة انتظار الأنشطة القادمة' : 'Upcoming activity waiting list'}>
     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -68,7 +89,11 @@ export default function FutureActivityWaitingList({ activities, branches }) {
       {rows.length === 0 && <p className="text-sm text-muted-foreground">{ar ? 'لا توجد طلبات انتظار للأنشطة القادمة.' : 'No upcoming activity waiting requests.'}</p>}
       {rows.map((r, i) => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-slate-50 p-3 text-sm">
         <div><strong>{i + 1}. {r.member_name}</strong> {r.phone && <span className="text-muted-foreground"> — {r.phone}</span>} {r.member_code && <span className="text-muted-foreground">({r.member_code})</span>}<span className="mx-2">—</span>{r.activity_name}{!r.activity_id && <span className="mx-1 rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-800">{ar ? 'نشاط غير متاح حاليًا' : 'Not available yet'}</span>}<span className="mx-2">—</span>{r.start_date ? <time>{r.start_date}</time> : <span className="text-muted-foreground">{ar ? 'الموعد لم يحدد' : 'Date not set'}</span>}{r.notes && <p className="text-muted-foreground">{r.notes}</p>}</div>
-        <button type="button" disabled={saving} className="text-red-700 disabled:opacity-50" onClick={() => remove(r.id)}>{ar ? 'إزالة من الانتظار' : 'Remove'}</button>
+        <div className="flex flex-wrap items-center gap-3">
+          {r.phone && <button type="button" className="font-medium text-blue-700 hover:underline" onClick={() => openSavedChat(r)}>{ar ? 'شات النظام' : 'Saved chat'}</button>}
+          {r.phone && <a className="font-medium text-green-700 hover:underline" href={whatsappChatUrl(r.phone)} target="_blank" rel="noopener noreferrer">{ar ? 'واتساب' : 'WhatsApp'}</a>}
+          <button type="button" disabled={saving} className="text-red-700 disabled:opacity-50" onClick={() => remove(r.id)}>{ar ? 'إزالة من الانتظار' : 'Remove'}</button>
+        </div>
       </div>)}
     </div>}
   </section>;

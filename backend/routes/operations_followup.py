@@ -116,7 +116,7 @@ async def future_activity_waiting(branch_filter: Optional[str] = None, user=Depe
     await require_permission(user, 'activities')
     branch = resolve_branch_filter(user, branch_filter)
     query = {'branch_id': branch} if branch else {}
-    return await db.future_activity_waiting.find(query, {'_id': 0}).sort('created_at', 1).to_list(1000)
+    return await db.future_activity_waiting.find(query, {'_id': 0}).sort('created_at', -1).to_list(1000)
 
 
 @router.post('/future-activities/waiting')
