@@ -706,6 +706,10 @@ const BranchesPage = () => {
                     <Phone className="w-4 h-4" />
                     <span dir="ltr">{branch.phone}</span>
                   </div>
+                  <button type="button" className="text-sm font-medium text-primary hover:underline" onClick={() => {
+                    const url = `${window.location.origin}/branch/default/${encodeURIComponent(branch.id)}`;
+                    navigator.clipboard.writeText(url).then(() => toast.success(language === 'ar' ? 'تم نسخ رابط صفحة الفرع' : 'Branch page link copied')).catch(() => toast.error(language === 'ar' ? 'تعذر نسخ الرابط' : 'Could not copy link'));
+                  }}>{language === 'ar' ? 'نسخ رابط صفحة الفرع' : 'Copy branch page link'}</button>
                   {/^https?:\/\//i.test((branch.location_url || '').trim()) && (
                     <div className="flex items-center gap-2 text-sm">
                       <MapPin className="w-4 h-4 text-muted-foreground" />

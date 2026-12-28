@@ -57,6 +57,7 @@ const MembersPage = lazy(() => import('./pages/MembersPage'));
 const MemberPerformancePage = lazy(() => import('./pages/MemberPerformancePage'));
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
 const PublicRegistrationPage = lazy(() => import('./pages/PublicRegistrationPage'));
+const PublicBranchPage = lazy(() => import('./pages/PublicBranchPage'));
 const RegistrationRequestsPage = lazy(() => import('./pages/RegistrationRequestsPage'));
 const RegistrationJourneyPage = lazy(() => import('./pages/RegistrationJourneyPage'));
 const StaffRegistrationPage = lazy(() => import('./pages/StaffRegistrationPage'));
@@ -300,6 +301,7 @@ function AppRoutes() {
       <Route path="/coach-qr/:coachId" element={<CoachQRPage />} />
 
       {/* Public per-branch self-registration */}
+      <Route path="/branch/:tenantSlug/:branchId" element={<PublicBranchPage />} />
       {/* All-branches (e.g. social-media ad) link: visitor picks the branch */}
       <Route path="/register/:tenantSlug" element={<PublicRegistrationPage />} />
       <Route path="/register/:tenantSlug/:branchId" element={<PublicRegistrationPage />} />
