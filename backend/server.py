@@ -314,7 +314,7 @@ app.include_router(payment_links_router)
 
 # Only media intended for public delivery may be served without authentication.
 # Expense receipts (including legacy files at the uploads root) stay private.
-for _public_upload_dir in ("ads", "social", "whatsapp_campaigns"):
+for _public_upload_dir in ("ads", "social", "whatsapp_campaigns", "branch_photos"):
     (UPLOADS_DIR / _public_upload_dir).mkdir(parents=True, exist_ok=True)
     app.mount(
         f"/uploads/{_public_upload_dir}",

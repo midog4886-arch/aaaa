@@ -2,12 +2,15 @@
 Branches API Routes
 Handles branch/location management
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List, Dict
 from typing import Literal
 from datetime import datetime, timezone
 import uuid
+import io
+from pathlib import Path
+from PIL import Image, UnidentifiedImageError
 
 from database import db
 from utils.auth import get_current_user, resolve_branch_filter, get_allowed_branch_ids, require_permission
@@ -16,6 +19,8 @@ from utils.cache import cache_get, cache_set, cache_invalidate
 from models.branch import VenueCourt
 
 router = APIRouter(prefix="/branches", tags=["Branches"])
+BRANCH_PHOTOS_DIR = Path(__file__).parent.parent / "uploads" / "branch_photos"
+BRANCH_PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 
 # ============ MODELS ============
 
@@ -297,6 +302,53 @@ async def create_branch(branch: BranchCreate, current_user: dict = Depends(get_c
     except Exception:
         pass
     return {k: v for k, v in branch_doc.items() if k != "_id"}
+
+
+@router.post("/{branch_id}/photos")
+async def upload_branch_photo(branch_id: str, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_admin", False):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    branch = await db.branches.find_one({"id": branch_id}, {"_id": 0, "gallery_images": 1})
+    if not branch:
+        raise HTTPException(status_code=404, detail="Branch not found")
+    if len(branch.get("gallery_images") or []) >= 8:
+        raise HTTPException(status_code=400, detail="الحد الأقصى 8 صور لكل فرع")
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=400, detail="ارفع صورة JPG أو PNG أو WEBP")
+    content = await file.read(5 * 1024 * 1024 + 1)
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="حجم الصورة يجب ألا يتجاوز 5 ميجابايت")
+    try:
+        with Image.open(io.BytesIO(content)) as source:
+            source.verify()
+        with Image.open(io.BytesIO(content)) as source:
+            source.thumbnail((1600, 1200))
+            image = source.convert("RGB")
+            filename = f"{branch_id}-{uuid.uuid4().hex}.webp"
+            path = BRANCH_PHOTOS_DIR / filename
+            image.save(path, "WEBP", quality=82, method=6)
+    except (UnidentifiedImageError, OSError, ValueError):
+        raise HTTPException(status_code=400, detail="ملف الصورة غير صالح")
+    url = f"/uploads/branch_photos/{filename}"
+    result = await db.branches.update_one({"id": branch_id, "$expr": {"$lt": [{"$size": {"$ifNull": ["$gallery_images", []]}}, 8]}}, {"$push": {"gallery_images": url}})
+    if not result.modified_count:
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail="تعذر إضافة الصورة؛ أعد تحميل الفرع")
+    return {"url": url}
+
+
+@router.delete("/{branch_id}/photos/{filename}")
+async def delete_branch_photo(branch_id: str, filename: str, current_user: dict = Depends(get_current_user)):
+    if not current_user.get("is_admin", False):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    if not filename.startswith(f"{branch_id}-") or not filename.endswith(".webp") or Path(filename).name != filename:
+        raise HTTPException(status_code=400, detail="اسم الصورة غير صالح")
+    url = f"/uploads/branch_photos/{filename}"
+    result = await db.branches.update_one({"id": branch_id, "gallery_images": url}, {"$pull": {"gallery_images": url}})
+    if not result.modified_count:
+        raise HTTPException(status_code=404, detail="الصورة غير موجودة")
+    (BRANCH_PHOTOS_DIR / filename).unlink(missing_ok=True)
+    return {"success": True}
 
 
 @router.get("/{branch_id}")

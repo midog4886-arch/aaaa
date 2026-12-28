@@ -710,6 +710,12 @@ const BranchesPage = () => {
                     const url = `${window.location.origin}/branch/default/${encodeURIComponent(branch.id)}`;
                     navigator.clipboard.writeText(url).then(() => toast.success(language === 'ar' ? 'تم نسخ رابط صفحة الفرع' : 'Branch page link copied')).catch(() => toast.error(language === 'ar' ? 'تعذر نسخ الرابط' : 'Could not copy link'));
                   }}>{language === 'ar' ? 'نسخ رابط صفحة الفرع' : 'Copy branch page link'}</button>
+                  <div className="space-y-2 rounded-lg border p-3">
+                    <div className="text-sm font-semibold">{language === 'ar' ? 'صور صفحة الفرع (حتى 8)' : 'Branch page photos (up to 8)'}</div>
+                    <div className="flex flex-wrap gap-2">{(branch.gallery_images || []).map(url => <div key={url} className="relative"><img src={url} alt="" className="h-20 w-24 rounded object-cover" /><button type="button" className="absolute left-0 top-0 rounded bg-white/90 px-1 text-xs text-red-700" onClick={async () => { try { await api.delete(`/branches/${branch.id}/photos/${url.split('/').pop()}`); await loadBranches(); } catch { toast.error(language === 'ar' ? 'تعذر حذف الصورة' : 'Could not remove photo'); } }}>{language === 'ar' ? 'حذف' : 'Remove'}</button></div>)}</div>
+                    <input type="file" accept="image/jpeg,image/png,image/webp" disabled={(branch.gallery_images || []).length >= 8} className="max-w-full text-xs" onChange={async event => { const file = event.target.files?.[0]; if (!file) return; const form = new FormData(); form.append('file', file); try { await api.post(`/branches/${branch.id}/photos`, form); await loadBranches(); toast.success(language === 'ar' ? 'تمت إضافة الصورة' : 'Photo added'); } catch (error) { toast.error(error.response?.data?.detail || (language === 'ar' ? 'تعذر رفع الصورة' : 'Could not upload photo')); } event.target.value = ''; }} />
+                    <p className="text-xs text-muted-foreground">{language === 'ar' ? 'JPG أو PNG أو WEBP، بحد أقصى 5 ميجابايت للصورة.' : 'JPG, PNG or WEBP, up to 5 MB each.'}</p>
+                  </div>
                   {/^https?:\/\//i.test((branch.location_url || '').trim()) && (
                     <div className="flex items-center gap-2 text-sm">
                       <MapPin className="w-4 h-4 text-muted-foreground" />

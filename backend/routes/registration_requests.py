@@ -619,7 +619,7 @@ async def public_get_registration_branch(branch_id: str):
     """Return the branch name and the activities available for that branch so
     the public form can present activity choices. Tenant is resolved by the
     middleware from the X-Tenant-Slug header / subdomain."""
-    branch = await db.branches.find_one({"id": branch_id}, {"_id": 0, "id": 1, "name": 1, "name_ar": 1, "public_name": 1, "phone": 1, "location_url": 1})
+    branch = await db.branches.find_one({"id": branch_id}, {"_id": 0, "id": 1, "name": 1, "name_ar": 1, "public_name": 1, "phone": 1, "location_url": 1, "gallery_images": 1})
     if not branch:
         raise HTTPException(status_code=404, detail="Branch not found")
 
@@ -666,6 +666,7 @@ async def public_get_registration_branch(branch_id: str):
             "name_ar": _label or branch.get("name_ar", "") or branch.get("name", ""),
             "phone": (branch.get("phone") or "").strip(),
             "location_url": _safe_location_url(branch.get("location_url")),
+            "gallery_images": [url for url in (branch.get("gallery_images") or []) if isinstance(url, str) and url.startswith("/uploads/branch_photos/")],
         },
         "activities": activities,
         "academy_name": _academy_name(),
