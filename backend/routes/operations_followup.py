@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from .common import db, get_current_user
 from utils.auth import require_permission, resolve_branch_filter
+from utils.phone import normalize_phone, phone_lookup_values
 
 router = APIRouter(prefix='/operations', tags=['Operations follow-up'])
 
@@ -111,12 +112,57 @@ class FutureActivityWaiting(BaseModel):
     notes: str = Field(default='', max_length=500)
 
 
+def attach_waiting_invoice_matches(rows, invoices, can_view_invoices):
+    """Flag later invoices for the same branch and normalized customer phone."""
+    latest_by_phone = {}
+    for invoice in invoices:
+        phone = normalize_phone(invoice.get('customer_phone'))
+        branch = invoice.get('branch_id')
+        if not phone or not branch:
+            continue
+        key = (branch, phone)
+        if key not in latest_by_phone or (invoice.get('created_at') or '') > (latest_by_phone[key].get('created_at') or ''):
+            latest_by_phone[key] = invoice
+
+    for row in rows:
+        invoice = latest_by_phone.get((row.get('branch_id'), normalize_phone(row.get('phone'))))
+        row['invoice_match'] = None
+        if not invoice or (invoice.get('created_at') or '') < (row.get('created_at') or ''):
+            continue
+        row['invoice_match'] = {'found': True}
+        if can_view_invoices:
+            row['invoice_match'].update({
+                'id': invoice.get('id'),
+                'invoice_number': invoice.get('invoice_number'),
+                'created_at': invoice.get('created_at'),
+            })
+    return rows
+
+
 @router.get('/future-activities/waiting')
 async def future_activity_waiting(branch_filter: Optional[str] = None, user=Depends(get_current_user)):
     await require_permission(user, 'activities')
     branch = resolve_branch_filter(user, branch_filter)
     query = {'branch_id': branch} if branch else {}
-    return await db.future_activity_waiting.find(query, {'_id': 0}).sort('created_at', -1).to_list(1000)
+    rows = await db.future_activity_waiting.find(query, {'_id': 0}).sort('created_at', -1).to_list(1000)
+    phone_values = list({value for row in rows for value in phone_lookup_values(row.get('phone'))})
+    branch_ids = list({row.get('branch_id') for row in rows if row.get('branch_id')})
+    invoices = []
+    if phone_values and branch_ids:
+        invoice_query = {
+            'branch_id': {'$in': branch_ids},
+            'customer_phone': {'$in': phone_values},
+            'created_at': {'$gte': min((row.get('created_at') or '') for row in rows)},
+        }
+        invoices = await db.invoices.find(invoice_query, {
+            '_id': 0, 'id': 1, 'invoice_number': 1, 'branch_id': 1,
+            'customer_phone': 1, 'created_at': 1,
+        }).to_list(None)
+    can_view_invoices = bool(user.get('is_admin'))
+    if not can_view_invoices and invoices:
+        account = await db.users.find_one({'id': user['user_id']}, {'_id': 0, 'permissions': 1}) or {}
+        can_view_invoices = 'invoices' in (account.get('permissions') or [])
+    return attach_waiting_invoice_matches(rows, invoices, can_view_invoices)
 
 
 @router.post('/future-activities/waiting')
