@@ -56,6 +56,7 @@ const DailyTasksPage = lazy(() => import('./pages/DailyTasksPage'));
 const MembersPage = lazy(() => import('./pages/MembersPage'));
 const MemberPerformancePage = lazy(() => import('./pages/MemberPerformancePage'));
 const ActivitiesPage = lazy(() => import('./pages/ActivitiesPage'));
+const FutureActivityWaitingPage = lazy(() => import('./pages/FutureActivityWaitingPage'));
 const PublicRegistrationPage = lazy(() => import('./pages/PublicRegistrationPage'));
 const PublicBranchPage = lazy(() => import('./pages/PublicBranchPage'));
 const RegistrationRequestsPage = lazy(() => import('./pages/RegistrationRequestsPage'));
@@ -391,6 +392,7 @@ function AppRoutes() {
           </ProtectedRoute>
         } 
       />
+      <Route path="/admin/activity-waiting-list" element={<ProtectedRoute permission="activities"><FutureActivityWaitingPage /></ProtectedRoute>} />
       <Route 
         path="/admin/registration-requests" 
         element={

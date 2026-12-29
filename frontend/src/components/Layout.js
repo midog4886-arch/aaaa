@@ -204,6 +204,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
       icon: Dumbbell,
       items: [
         { to: '/admin/activities', icon: Dumbbell, label: 'activities', permission: 'activities', feature: 'activities_levels' },
+        { to: '/admin/activity-waiting-list', icon: ClipboardList, label_ar: 'قائمة انتظار الأنشطة', label_en: 'Activity Waiting List', permission: 'activities', feature: 'activities_levels' },
         { to: '/admin/levels', icon: Layers, label: 'levels', permission: 'levels', feature: 'activities_levels' },
         { to: '/admin/levels-board', icon: MapPin, label: 'levels_board', permission: 'attendance', feature: 'attendance' },
         { to: '/admin/branch-display', icon: MonitorPlay, label: 'branch_display', permission: 'attendance', feature: 'attendance' },
